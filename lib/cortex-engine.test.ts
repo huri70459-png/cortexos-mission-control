@@ -349,6 +349,28 @@ test('store applyPlan records history and undoLastChange restores the prior stat
   assert.deepEqual(afterUndo.cortex.cleanupCandidates, startCortex.cleanupCandidates);
 });
 
+test('store review flow pauses applyPlan until confirmation and cancel leaves state untouched', () => {
+  useCortexStore.getState().resetBaseline();
+  const startCortex = useCortexStore.getState().cortex;
+  const plan = computeOptimizationPlan(startCortex);
+
+  useCortexStore.getState().requestPlanReview(plan);
+  assert.equal(useCortexStore.getState().pendingReviewPlan?.items.length, plan.items.length);
+  assert.equal(useCortexStore.getState().cortex, startCortex);
+
+  useCortexStore.getState().cancelPlanReview();
+  assert.equal(useCortexStore.getState().pendingReviewPlan, null);
+  assert.equal(useCortexStore.getState().cortex, startCortex);
+
+  useCortexStore.getState().requestPlanReview(plan);
+  useCortexStore.getState().confirmPlanExecution();
+  const afterConfirm = useCortexStore.getState();
+  assert.equal(afterConfirm.pendingReviewPlan, null);
+  assert.notEqual(afterConfirm.cortex, startCortex);
+  assert.equal(afterConfirm.history[0].label, 'Applied optimization plan (reviewed)');
+  assert.ok(afterConfirm.toasts.some((t) => t.message.startsWith('Plan applied: Health score')));
+});
+
 test('deriveAnomalyBands flags a statistical spike and ignores a flat series', () => {
   const flat = [
     { label: 'a', cpu: 40, ram: 60, gpu: 20, disk: 70, networkMbps: 10 },

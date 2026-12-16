@@ -16,6 +16,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { HealthScoreGauge } from '@/components/ui/HealthScoreGauge';
 import type {
   CortexState,
   GoalMode,
@@ -62,35 +63,6 @@ interface CommandCenterViewProps {
   onResolveIncident: (incidentId: string) => void;
   onChangeGoal: (goal: GoalMode) => void;
   onNavigate: (section: NavSection) => void;
-}
-
-function HealthArc({ score }: { score: number }) {
-  const radius = 34;
-  const circumference = 2 * Math.PI * radius;
-  const arc = 0.75;
-  const dash = circumference * arc;
-  const filled = (Math.min(100, Math.max(0, score)) / 100) * dash;
-  const tone = score >= 80 ? 'var(--color-ok)' : score >= 55 ? 'var(--color-warn)' : 'var(--color-crit)';
-
-  return (
-    <div className="relative w-[92px] h-[92px] shrink-0" role="img" aria-label={`Health score ${score} of 100`}>
-      <svg viewBox="0 0 92 92" className="w-full h-full -rotate-[135deg]">
-        <circle
-          cx="46" cy="46" r={radius} fill="none" stroke="var(--color-line)" strokeWidth="8"
-          strokeLinecap="round" strokeDasharray={`${dash} ${circumference}`}
-        />
-        <circle
-          cx="46" cy="46" r={radius} fill="none" stroke={tone} strokeWidth="8"
-          strokeLinecap="round" strokeDasharray={`${filled} ${circumference}`}
-        />
-      </svg>
-      <div className="absolute inset-0 flex items-center justify-center">
-        <span data-testid="health-score-value" className="font-mono tabular-nums text-2xl font-semibold text-white">
-          {score}
-        </span>
-      </div>
-    </div>
-  );
 }
 
 export function CommandCenterView({
@@ -326,7 +298,7 @@ export function CommandCenterView({
           data-testid="explainable-system-health"
           className="rounded-2xl bg-surface/80 border border-white/[0.08] backdrop-blur-md p-5 flex items-center gap-4 sm:col-span-2 xl:col-span-1"
         >
-          <HealthArc score={health.score} />
+          <HealthScoreGauge score={health.score} size={92} />
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <h2 className="text-sm font-display font-semibold text-white">System Health</h2>

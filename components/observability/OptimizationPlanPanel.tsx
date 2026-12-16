@@ -25,7 +25,7 @@ interface OptimizationPlanPanelProps {
 }
 
 export function OptimizationPlanPanel({ plan }: OptimizationPlanPanelProps) {
-  const applyPlan = useCortexStore((s) => s.applyPlan);
+  const requestPlanReview = useCortexStore((s) => s.requestPlanReview);
   const undoLastChange = useCortexStore((s) => s.undoLastChange);
   const openCopilotContext = useCortexStore((s) => s.openCopilotContext);
   const lastChange = useCortexStore((s) => s.history[0]);
@@ -74,12 +74,12 @@ export function OptimizationPlanPanel({ plan }: OptimizationPlanPanelProps) {
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={applyPlan}
+            onClick={() => requestPlanReview(plan)}
             disabled={!hasItems}
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-accent-strong hover:bg-accent-hover disabled:bg-accent-dim disabled:text-slate-200 disabled:cursor-default rounded-lg transition-colors whitespace-nowrap"
           >
             <Zap className="w-3.5 h-3.5" aria-hidden="true" />
-            {hasItems ? `Apply Plan (${plan.items.length})` : 'Nothing to Apply'}
+            {hasItems ? `Review & Apply (${plan.items.length})` : 'Nothing to Apply'}
           </button>
           {lastChange && (
             <button

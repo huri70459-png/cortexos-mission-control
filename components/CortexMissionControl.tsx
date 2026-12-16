@@ -41,6 +41,7 @@ import { DesktopAiView } from '@/components/views/DesktopAiView';
 import { StartupRulesView } from '@/components/views/StartupRulesView';
 import { CopilotView } from '@/components/views/CopilotView';
 import { AlertsReportsView } from '@/components/views/AlertsReportsView';
+import { ReviewModal } from '@/components/ui/ReviewModal';
 
 const STORAGE_KEY = 'cortexos_mission_control_state_v4';
 
@@ -444,6 +445,7 @@ export function CortexMissionControl() {
         {/* Active View Viewport */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto">
           <ToastContainer />
+          <ReviewModal />
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
               key={activeSection}

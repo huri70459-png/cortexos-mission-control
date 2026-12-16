@@ -6,6 +6,7 @@ import type {
   CortexState,
   GoalMode,
   NavSection,
+  OptimizationPlan,
   RuleSimulationResult,
   SystemDecisionItem,
   SystemMetrics,
@@ -67,6 +68,7 @@ export interface CortexStoreState {
   telemetrySource: TelemetrySource;
   autoExecuteSafeActions: boolean;
   ruleSimulation: RuleSimulationResult | null;
+  pendingReviewPlan: OptimizationPlan | null;
 
   // Lifecycle & Engine Actions
   setActiveSection: (section: NavSection) => void;
@@ -87,6 +89,9 @@ export interface CortexStoreState {
   simulateRule: (ruleId: string) => void;
   clearRuleSimulation: () => void;
   applyPlan: () => void;
+  requestPlanReview: (plan: OptimizationPlan) => void;
+  confirmPlanExecution: () => void;
+  cancelPlanReview: () => void;
   undoLastChange: () => void;
   optimizeAll: () => void;
   optimizeProcess: (processId: string) => void;
@@ -228,6 +233,7 @@ export const useCortexStore = create<CortexStoreState>((set) => ({
   telemetrySource: 'simulated',
   autoExecuteSafeActions: false,
   ruleSimulation: null,
+  pendingReviewPlan: null,
 
   setActiveSection: (section) => set({ activeSection: section }),
 
@@ -359,6 +365,32 @@ export const useCortexStore = create<CortexStoreState>((set) => ({
         dvrFrameIndex: Math.max(0, next.timelineSnapshots.length - 1),
         toasts: changed
           ? withToast(state.toasts, 'Optimization plan applied', 'success', true)
+          : withToast(state.toasts, 'Nothing left to apply — system already optimized', 'info'),
+      };
+    }),
+
+  requestPlanReview: (plan) => set({ pendingReviewPlan: plan }),
+
+  cancelPlanReview: () => set({ pendingReviewPlan: null }),
+
+  confirmPlanExecution: () =>
+    set((state) => {
+      const plan = state.pendingReviewPlan;
+      if (!plan) return state;
+      const next = applyOptimizationPlanToState(state.cortex);
+      const changed = next !== state.cortex;
+      return {
+        cortex: next,
+        pendingReviewPlan: null,
+        history: recordHistory(state, 'Applied optimization plan (reviewed)', next),
+        dvrFrameIndex: Math.max(0, next.timelineSnapshots.length - 1),
+        toasts: changed
+          ? withToast(
+              state.toasts,
+              `Plan applied: Health score +${plan.projectedHealthGainPts} pts`,
+              'success',
+              true,
+            )
           : withToast(state.toasts, 'Nothing left to apply — system already optimized', 'info'),
       };
     }),
@@ -631,6 +663,7 @@ export const useCortexStore = create<CortexStoreState>((set) => ({
       toasts: [],
       pendingCopilotContext: null,
       ruleSimulation: null,
+      pendingReviewPlan: null,
     }),
 
   setDvrFrame: (index) =>
