@@ -5,6 +5,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Activity,
   ArrowUpRight,
+  Brain,
   Cpu,
   HardDrive,
   History,
@@ -76,6 +77,9 @@ export function CommandCenterView({
   onNavigate,
 }: CommandCenterViewProps) {
   const setDvrFrame = useCortexStore((s) => s.setDvrFrame);
+  const contextAwareMode = useCortexStore((s) => s.contextAwareMode);
+  const activeForegroundApp = useCortexStore((s) => s.activeForegroundApp);
+  const toggleContextAwareMode = useCortexStore((s) => s.toggleContextAwareMode);
   const [rootCauseOpen, setRootCauseOpen] = useState(false);
 
   useEffect(() => {
@@ -350,11 +354,37 @@ export function CommandCenterView({
 
         {/* Goal-Based AI Policy Selector */}
         <div className="rounded-2xl bg-surface/75 border border-white/[0.08] p-5 sm:col-span-2 xl:col-span-1 flex flex-col justify-between gap-3">
-          <div className="min-w-0">
-            <span className="text-xs font-medium text-slate-300">Goal-Based AI Operator</span>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Tunes background processes and power envelopes
-            </p>
+          <div className="min-w-0 flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <span className="text-xs font-medium text-slate-300">Goal-Based AI Operator</span>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Tunes background processes and power envelopes
+              </p>
+              {contextAwareMode && activeForegroundApp && (
+                <span className="mt-1.5 inline-flex items-center gap-1.5 rounded-md bg-accent/10 border border-accent/20 px-2 py-0.5 text-xs text-accent max-w-full">
+                  <Brain className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span className="truncate font-mono" title={activeForegroundApp}>
+                    {activeForegroundApp}
+                  </span>
+                </span>
+              )}
+            </div>
+            {contextAwareMode !== undefined && (
+              <button
+                type="button"
+                onClick={toggleContextAwareMode}
+                aria-pressed={contextAwareMode}
+                aria-label="Auto-switch Goal Mode based on active app"
+                className={`shrink-0 inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                  contextAwareMode
+                    ? 'bg-accent/15 border-accent/30 text-accent'
+                    : 'bg-white/[0.03] border-white/[0.08] text-slate-400 hover:text-white'
+                }`}
+              >
+                <Brain className="w-3 h-3" aria-hidden="true" />
+                Auto: {contextAwareMode ? 'ON' : 'OFF'}
+              </button>
+            )}
           </div>
           <div
             role="radiogroup"

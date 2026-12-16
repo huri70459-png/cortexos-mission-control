@@ -40,6 +40,23 @@ function round1(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
+/** Single source of truth for DVR timeline labels: 12-hour, minute precision ("3:15 PM"). */
+export function formatTimeLabel(input: Date | string | number): string {
+  const d = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(d.getTime())) return 'Now';
+  return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true });
+}
+
+export function normalizeSnapshotLabels(state: CortexState): CortexState {
+  return {
+    ...state,
+    timelineSnapshots: state.timelineSnapshots.map((snap) => ({
+      ...snap,
+      timeLabel: formatTimeLabel(snap.timestampIso),
+    })),
+  };
+}
+
 function buildSeries(
   labels: string[],
   baseCpu: number,
@@ -1360,11 +1377,7 @@ function appendTwinSnapshot(state: CortexState, note: string, cause: string): Ti
   const ramPct = computeRamPct(state.metrics);
   const diskPct = computeDiskPct(state.metrics);
   const now = new Date();
-  const baseLabel = now.toLocaleTimeString([], {
-    hour: 'numeric',
-    minute: '2-digit',
-    second: '2-digit',
-  });
+  const baseLabel = formatTimeLabel(now);
   const timeLabel = state.timelineSnapshots.some((s) => s.timeLabel === baseLabel)
     ? `${baseLabel} · #${state.timelineSnapshots.length + 1}`
     : baseLabel;
@@ -1409,7 +1422,7 @@ function appendTwinSnapshot(state: CortexState, note: string, cause: string): Ti
         detail: `Health ${health.score}/100 · RAM ${state.metrics.ramUsedGb} GB`,
         category: markers[0],
         severity: health.score >= 85 ? 'Low' : 'Moderate',
-        timestampOffset: now.toLocaleTimeString([], { hour12: false }),
+        timestampOffset: formatTimeLabel(now),
       },
       {
         id: nextUid('ev'),
@@ -1417,7 +1430,7 @@ function appendTwinSnapshot(state: CortexState, note: string, cause: string): Ti
         detail: cause,
         category: markers[0],
         severity: 'Low',
-        timestampOffset: now.toLocaleTimeString([], { hour12: false }),
+        timestampOffset: formatTimeLabel(now),
         processName: topProc?.executable,
       },
     ],
@@ -2585,4 +2598,18 @@ export function autoExecuteSafeDecisions(
     },
     applied,
   };
+}
+
+const GAME_SIGNALS = ['steam', 'epic', 'valorant', 'league of legends', 'minecraft', 'fortnite', 'overwatch', 'call of duty', 'eldenring', 'cyberpunk', 'gamebar', 'rocketleague', 'dota'];
+const FOCUS_SIGNALS = ['code', 'visual studio', 'intellij', 'webstorm', 'figma', 'word', 'notion', 'obsidian', 'terminal', 'xcode', 'android studio', 'jetbrains', 'sublime'];
+const MEDIA_SIGNALS = ['netflix', 'vlc', 'spotify', 'movie', 'plex', 'mpv', 'itunes'];
+
+/** Maps a foreground app name to the ideal GoalMode. Returns null if unknown (leave current mode alone). */
+export function inferGoalMode(app: string | null | undefined): GoalMode | null {
+  if (!app) return null;
+  const a = app.toLowerCase();
+  if (GAME_SIGNALS.some((g) => a.includes(g))) return 'Gaming Mode';
+  if (FOCUS_SIGNALS.some((f) => a.includes(f))) return 'Deep Focus';
+  if (MEDIA_SIGNALS.some((m) => a.includes(m))) return 'Maximize Battery';
+  return 'Balanced';
 }

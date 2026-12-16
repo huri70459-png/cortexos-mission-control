@@ -33,6 +33,7 @@ import { LivePulseIndicator } from '@/components/ui/LivePulseIndicator';
 import { ToastContainer } from '@/components/ui/ToastContainer';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { useRealTelemetry } from '@/hooks/useRealTelemetry';
+import { useContextAwareness } from '@/hooks/useContextAwareness';
 import { CommandCenterView } from '@/components/views/CommandCenterView';
 import { PerformanceView } from '@/components/views/PerformanceView';
 import { ProcessesView } from '@/components/views/ProcessesView';
@@ -97,6 +98,7 @@ export function CortexMissionControl() {
 
   useKeyboardShortcuts();
   useRealTelemetry();
+  useContextAwareness();
 
   // Escape closes every transient overlay (HUD, mobile nav, drawers).
   useEffect(() => {

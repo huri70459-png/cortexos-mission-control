@@ -97,16 +97,16 @@ export function OptimizationPlanPanel({ plan }: OptimizationPlanPanelProps) {
       {hasItems && (
         <>
           {totals.length > 0 && (
-            <dl className="mt-4 flex flex-wrap gap-2">
+            <ul className="mt-4 flex flex-wrap gap-2">
               {totals.map((label) => (
-                <div
+                <li
                   key={label}
                   className="rounded-lg bg-white/[0.04] border border-white/[0.07] px-2.5 py-1 text-xs font-mono tabular-nums text-slate-200"
                 >
                   {label}
-                </div>
+                </li>
               ))}
-            </dl>
+            </ul>
           )}
 
           <ol className="mt-4 space-y-2">

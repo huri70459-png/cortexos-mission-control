@@ -23,7 +23,9 @@ export function useRealTelemetry() {
         if (cancelled) return;
         if (response.ok && payload.source === 'gateway') {
           const snapshot = mapGatewaySnapshot(payload.data);
-          useCortexStore.getState().ingestGatewayMetrics(snapshot.metrics, snapshot.processes);
+          useCortexStore
+            .getState()
+            .ingestGatewayMetrics(snapshot.metrics, snapshot.processes, snapshot.foregroundApp);
         } else {
           useCortexStore.getState().tickTelemetry();
         }

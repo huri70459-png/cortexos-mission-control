@@ -24,7 +24,10 @@ import {
   deriveDvrIncidentWindows,
   evaluateProcessRisk,
   filterSnapshotsByMarker,
+  formatTimeLabel,
+  inferGoalMode,
   ingestLiveTelemetry,
+  normalizeSnapshotLabels,
   optimizeAllBottlenecks,
   optimizeProcessById,
   organizeDesktopWorkspace,
@@ -567,4 +570,46 @@ test('autoExecuteSafeDecisions applies only >=95% low-risk actions and logs them
   assert.equal(enabled.state.activityLog[0].actor, 'Cortex AI');
   const again = autoExecuteSafeDecisions(enabled.state, true);
   assert.equal(again.applied.length, 0);
+});
+
+test('formatTimeLabel is 12-hour minute precision and normalizeSnapshotLabels backfills legacy labels', () => {
+  const label = formatTimeLabel(new Date(2026, 0, 1, 21, 58, 22));
+  assert.match(label, /^(1[0-2]|[1-9]):\d{2}\s?(AM|PM)$/);
+  assert.ok(!label.includes(':') || label.split(':').length === 2);
+
+  const state = createInitialCortexState();
+  const legacy = {
+    ...state,
+    timelineSnapshots: state.timelineSnapshots.map((snap) => ({
+      ...snap,
+      timeLabel: '21:58:22',
+    })),
+  };
+  const fixed = normalizeSnapshotLabels(legacy);
+  assert.ok(fixed.timelineSnapshots.every((s) => /AM|PM/.test(s.timeLabel)));
+  assert.ok(fixed.timelineSnapshots.every((s) => s.timeLabel.split(':').length === 2));
+});
+
+test('inferGoalMode maps foreground apps to goals and returns null for missing app', () => {
+  assert.equal(inferGoalMode('steam.exe'), 'Gaming Mode');
+  assert.equal(inferGoalMode('Code.exe'), 'Deep Focus');
+  assert.equal(inferGoalMode('netflix.exe'), 'Maximize Battery');
+  assert.equal(inferGoalMode(null), null);
+  assert.equal(inferGoalMode('randomsvc.exe'), 'Balanced');
+});
+
+test('context-aware goal switching auto-applies while enabled and pauses after manual selection', () => {
+  const store = useCortexStore.getState();
+  store.resetBaseline();
+  assert.equal(useCortexStore.getState().contextAwareMode, true);
+  useCortexStore.getState().applyGoal('Gaming Mode', { source: 'auto' });
+  assert.equal(useCortexStore.getState().contextAwareMode, true);
+  assert.ok(useCortexStore.getState().history[0].label.includes('Gaming Mode'));
+
+  useCortexStore.getState().applyGoal('Deep Focus', { source: 'manual' });
+  assert.equal(useCortexStore.getState().contextAwareMode, false);
+  assert.ok(useCortexStore.getState().toasts.some((t) => t.message.includes('paused')));
+
+  useCortexStore.getState().toggleContextAwareMode();
+  assert.equal(useCortexStore.getState().contextAwareMode, true);
 });

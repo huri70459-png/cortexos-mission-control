@@ -25,6 +25,7 @@ import {
   createInitialCortexState,
   filterSnapshotsByMarker,
   ingestLiveTelemetry,
+  normalizeSnapshotLabels,
   optimizeAllBottlenecks,
   optimizeProcessById,
   organizeDesktopWorkspace,
@@ -69,6 +70,10 @@ export interface CortexStoreState {
   autoExecuteSafeActions: boolean;
   ruleSimulation: RuleSimulationResult | null;
   pendingReviewPlan: OptimizationPlan | null;
+  contextAwareMode: boolean;
+  activeForegroundApp: string | null;
+  setActiveForegroundApp: (app: string | null) => void;
+  toggleContextAwareMode: () => void;
 
   // Lifecycle & Engine Actions
   setActiveSection: (section: NavSection) => void;
@@ -84,6 +89,7 @@ export interface CortexStoreState {
   ingestGatewayMetrics: (
     metrics: Partial<SystemMetrics>,
     processes?: GatewayProcessUpdate[],
+    foregroundApp?: string | null,
   ) => void;
   toggleAutoExecuteSafeActions: () => void;
   simulateRule: (ruleId: string) => void;
@@ -95,7 +101,7 @@ export interface CortexStoreState {
   undoLastChange: () => void;
   optimizeAll: () => void;
   optimizeProcess: (processId: string) => void;
-  applyGoal: (goal: GoalMode) => void;
+  applyGoal: (goal: GoalMode, opts?: { source?: 'manual' | 'auto' }) => void;
   childNodeAction: (
     processId: string,
     childId: string,
@@ -234,6 +240,8 @@ export const useCortexStore = create<CortexStoreState>((set) => ({
   autoExecuteSafeActions: false,
   ruleSimulation: null,
   pendingReviewPlan: null,
+  contextAwareMode: true,
+  activeForegroundApp: null,
 
   setActiveSection: (section) => set({ activeSection: section }),
 
@@ -271,8 +279,9 @@ export const useCortexStore = create<CortexStoreState>((set) => ({
       }
       const parsed = parsePersistedState(rawJson);
       if (parsed) {
+        const normalized = normalizeSnapshotLabels(parsed);
         return {
-          cortex: parsed,
+          cortex: normalized,
           hydrated: true,
           history: [],
           dvrFrameIndex: clampFrame(
@@ -301,7 +310,22 @@ export const useCortexStore = create<CortexStoreState>((set) => ({
       };
     }),
 
-  ingestGatewayMetrics: (metrics, processes = []) =>
+  setActiveForegroundApp: (app) =>
+    set((state) => (state.activeForegroundApp === app ? state : { activeForegroundApp: app })),
+
+  toggleContextAwareMode: () =>
+    set((state) => ({
+      contextAwareMode: !state.contextAwareMode,
+      toasts: withToast(
+        state.toasts,
+        state.contextAwareMode
+          ? 'Context-aware switching paused'
+          : 'Context-aware switching on',
+        'info',
+      ),
+    })),
+
+  ingestGatewayMetrics: (metrics, processes = [], foregroundApp) =>
     set((state) => {
       if (Object.keys(metrics).length === 0 && processes.length === 0) {
         const nextSeed = state.tickSeed + 1;
@@ -320,6 +344,7 @@ export const useCortexStore = create<CortexStoreState>((set) => ({
       return {
         telemetrySource: 'gateway',
         cortex,
+        ...(foregroundApp !== undefined ? { activeForegroundApp: foregroundApp } : {}),
       };
     }),
 
@@ -439,13 +464,23 @@ export const useCortexStore = create<CortexStoreState>((set) => ({
       };
     }),
 
-  applyGoal: (goal) =>
+  applyGoal: (goal, opts) =>
     set((state) => {
       const next = applyGoalMode(state.cortex, goal);
+      if (next === state.cortex) return state;
+      const manual = (opts?.source ?? 'manual') === 'manual';
       return {
         cortex: next,
+        contextAwareMode: manual ? false : state.contextAwareMode,
         history: recordHistory(state, `Switch goal to ${goal}`, next),
         dvrFrameIndex: Math.max(0, next.timelineSnapshots.length - 1),
+        toasts: withToast(
+          state.toasts,
+          manual
+            ? `Goal set to ${goal} — context auto-switching paused`
+            : `Auto-switched to ${goal} (${state.activeForegroundApp ?? 'foreground'})`,
+          'info',
+        ),
       };
     }),
 
@@ -664,6 +699,8 @@ export const useCortexStore = create<CortexStoreState>((set) => ({
       pendingCopilotContext: null,
       ruleSimulation: null,
       pendingReviewPlan: null,
+      contextAwareMode: true,
+      activeForegroundApp: null,
     }),
 
   setDvrFrame: (index) =>

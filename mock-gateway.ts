@@ -1,6 +1,8 @@
 import { createServer } from 'node:http';
 
 const PORT = 4319;
+const DEMO_APPS = ['chrome.exe', 'steam.exe', 'code.exe', 'spotify.exe', 'explorer.exe'];
+let tick = 0;
 
 const server = createServer((req, res) => {
   const url = new URL(req.url ?? '/', `http://localhost:${PORT}`);
@@ -10,6 +12,8 @@ const server = createServer((req, res) => {
     const ramUsed = Number((Math.random() * 4 + 18).toFixed(1));
     const gpu = Math.floor(Math.random() * 25) + 10;
     const netDown = Math.floor(Math.random() * 50) + 50;
+    tick += 1;
+    const activeForegroundApp = DEMO_APPS[Math.floor(tick / 5) % DEMO_APPS.length];
 
     res.writeHead(200, {
       'Content-Type': 'application/json',
@@ -25,6 +29,7 @@ const server = createServer((req, res) => {
         disk_used_gb: 720,
         net_down_mbps: netDown,
         net_up_mbps: Math.floor(Math.random() * 20) + 10,
+        active_foreground_app: activeForegroundApp,
         processes: [
           {
             name: 'chrome.exe',

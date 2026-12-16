@@ -10,6 +10,7 @@ export type GatewayProcessUpdate = {
 export type GatewaySnapshot = {
   metrics: Partial<SystemMetrics>;
   processes: GatewayProcessUpdate[];
+  foregroundApp: string | null;
 };
 
 const METRIC_KEYS: Array<{
@@ -53,7 +54,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export function mapGatewaySnapshot(raw: unknown): GatewaySnapshot {
-  if (!isRecord(raw)) return { metrics: {}, processes: [] };
+  if (!isRecord(raw)) return { metrics: {}, processes: [], foregroundApp: null };
+
+  const rawForeground =
+    raw.active_foreground_app ?? raw.activeForegroundApp ?? raw.foreground_app ?? raw.foregroundApp;
+  const foregroundApp =
+    typeof rawForeground === 'string' && rawForeground.trim().length > 0
+      ? rawForeground.trim()
+      : null;
 
   const source = isRecord(raw.metrics) ? raw.metrics : raw;
   const metrics: Partial<SystemMetrics> = {};
@@ -91,7 +99,7 @@ export function mapGatewaySnapshot(raw: unknown): GatewaySnapshot {
     if (update.ramGb !== undefined || update.cpuPct !== undefined) processes.push(update);
   }
 
-  return { metrics, processes };
+  return { metrics, processes, foregroundApp };
 }
 
 export function mapGatewayMetrics(raw: unknown): Partial<SystemMetrics> {
