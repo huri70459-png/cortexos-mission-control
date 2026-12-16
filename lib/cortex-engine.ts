@@ -1710,10 +1710,10 @@ export function optimizeProcessById(
     al.suggestedAction?.targetId === processId ? { ...al, resolved: true } : al,
   );
 
+  const targetExecutable = target.executable.toLowerCase();
   const nextIncidents = state.incidents.map((inc) =>
-    inc.rootCause.toLowerCase().includes(target.name.toLowerCase()) ||
-    (processId === 'vscode' && inc.id === 'inc-193') ||
-    (processId === 'chrome' && inc.id === 'inc-191')
+    inc.affectedProcesses.some((exe) => exe.toLowerCase() === targetExecutable) ||
+    inc.rootCause.toLowerCase().includes(target.name.toLowerCase())
       ? { ...inc, status: 'Resolved' as const, autoResolved: true }
       : inc,
   );

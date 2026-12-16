@@ -381,13 +381,14 @@ export const useCortexStore = create<CortexStoreState>((set) => ({
 
   resolveIncident: (incidentId) =>
     set((state) => {
-      let nextCortex = state.cortex;
-      if (incidentId === 'inc-193') {
-        nextCortex = optimizeProcessById(nextCortex, 'vscode');
-      } else if (incidentId === 'inc-191') {
-        nextCortex = optimizeProcessById(nextCortex, 'chrome');
-      }
-      const target = nextCortex.incidents.find((inc) => inc.id === incidentId);
+      const target = state.cortex.incidents.find((inc) => inc.id === incidentId);
+      const primaryExecutable = target?.affectedProcesses[0]?.toLowerCase();
+      const primaryProcess = primaryExecutable
+        ? state.cortex.processes.find((p) => p.executable.toLowerCase() === primaryExecutable)
+        : undefined;
+      const nextCortex = primaryProcess
+        ? optimizeProcessById(state.cortex, primaryProcess.id)
+        : state.cortex;
       return {
         cortex: {
           ...nextCortex,

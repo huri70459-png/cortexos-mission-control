@@ -300,6 +300,23 @@ test('optimization plan ranks actions and projects the real applied health gain'
   assert.equal(emptyPlan.projectedHealthGainPts, 0);
 });
 
+test('resolveIncident optimizes the first affected process from incident metadata', () => {
+  const store = useCortexStore.getState();
+  const custom = createInitialCortexState();
+  custom.incidents = custom.incidents.map((inc) =>
+    inc.id === 'inc-193' ? { ...inc, affectedProcesses: ['Discord.exe'] } : inc,
+  );
+  store.hydrateFromStorage(serializePersistedState(custom));
+
+  useCortexStore.getState().resolveIncident('inc-193');
+  const after = useCortexStore.getState().cortex;
+  assert.equal(after.processes.find((p) => p.id === 'discord')?.optimized, true);
+  assert.equal(after.processes.find((p) => p.id === 'vscode')?.optimized, false);
+  assert.equal(after.incidents.find((inc) => inc.id === 'inc-193')?.status, 'Resolved');
+
+  useCortexStore.getState().resetBaseline();
+});
+
 test('store applyPlan records history and undoLastChange restores the prior state', () => {
   const store = useCortexStore.getState();
   store.resetBaseline();
