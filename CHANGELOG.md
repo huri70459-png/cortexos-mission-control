@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Model-agnostic Copilot router** (`lib/ai-router.ts`, `lib/copilot-schema.ts`): `AI_PROVIDER` selects Gemini, OpenRouter, NVIDIA NIM or local Ollama. Each provider supports a model override; responses are validated against the Copilot contract and provider errors are normalized. `GET /api/copilot` reports the active route without exposing keys, and the Copilot header shows it.
+- **Privileged execution bridge**: `gateway-server.ts` / `lib/execution-gateway.ts` execute allowlisted actions on Windows via fixed argv commands (`taskkill`, `reg`, PowerShell with environment-passed process names) plus safe temp cleanup. Protected actions require a PIN (minimum 8 characters), system processes are blocked, browser-origin and non-JSON requests are rejected, and every execution is appended to a JSONL audit log.
+- **`/api/execution` proxy**: validates actions server-side, only talks to loopback gateways, can inject `GATEWAY_PIN` from the server environment, and exposes health plus recent audit entries to the browser.
+- **Processes → Execution Bridge panel**: live gateway status, target/priority/reason controls, inline confirmation, PIN prompt when the server does not manage the PIN, inline results, toasts, and a recent-execution list from the audit log.
+- **`EXECUTION_GATEWAY_URL`** for running execution on a separate port from the telemetry gateway.
+- Tests for all four AI providers, response validation, action validation, command building, safe directory cleanup, gateway HTTP/PIN/audit behavior and platform refusal.
+
 All notable user-facing changes. Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [0.3.0] — 2026-12-16

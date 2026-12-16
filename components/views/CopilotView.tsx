@@ -28,6 +28,15 @@ interface ChatTurn {
   executedIds: string[];
 }
 
+interface ProviderStatus {
+  provider: string;
+  label: string;
+  model: string;
+  configured: boolean;
+  missingEnv?: string;
+  error?: string;
+}
+
 const SUGGESTED_PROMPTS = [
   'Why is my PC slow?',
   'Free 5GB disk space',
@@ -39,7 +48,23 @@ export function CopilotView({ state, onExecuteSuggestion }: CopilotViewProps) {
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [turns, setTurns] = useState<ChatTurn[]>([]);
+  const [providerStatus, setProviderStatus] = useState<ProviderStatus | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/copilot', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: ProviderStatus | null) => {
+        if (!cancelled && data) setProviderStatus(data);
+      })
+      .catch(() => {
+        // The status line is optional; Copilot errors still surface in the conversation feed.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const pendingContext = useCortexStore((s) => s.pendingCopilotContext);
   const clearCopilotContext = useCortexStore((s) => s.clearCopilotContext);
@@ -192,6 +217,23 @@ export function CopilotView({ state, onExecuteSuggestion }: CopilotViewProps) {
               Ask root-cause questions or issue natural-language desktop commands backed by
               live telemetry
             </p>
+            {providerStatus && (
+              <p className="text-[11px] text-slate-400 mt-1">
+                {providerStatus.configured ? (
+                  <>
+                    Model route:{' '}
+                    <span className="font-mono text-accent">{providerStatus.model}</span> via{' '}
+                    {providerStatus.label}
+                  </>
+                ) : (
+                  <span className="text-warn">
+                    {providerStatus.error
+                      ? providerStatus.error
+                      : `Model route not configured: set ${providerStatus.missingEnv ?? 'the provider API key'} for ${providerStatus.label}.`}
+                  </span>
+                )}
+              </p>
+            )}
           </div>
         </div>
 

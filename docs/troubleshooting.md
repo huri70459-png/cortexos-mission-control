@@ -6,66 +6,56 @@ Symptoms, causes and fixes, most common first.
 
 The app is running on simulated telemetry because the gateway is unreachable.
 
-1. Check the gateway directly:
-   ```bash
-   curl -s http://localhost:4319/api/metrics
-   ```
-2. If nothing answers, start the mock gateway (`bun run mock-gateway.ts`) or your own gateway, then confirm the app route:
-   ```bash
-   curl -s http://localhost:3000/api/telemetry
-   ```
-   - `"source":"gateway"` → the feed is working; give it up to 2 seconds (poll interval) to show in the UI.
-   - `503 {"source":"mock", ...}` → read the `reason`: `Gateway unreachable` (nothing on the port) or `Gateway returned <status>` (gateway responded with an error).
-3. If your gateway is on another host/port, set `LIBRARIAN_GATEWAY_URL` in `.env.local` and **restart** `bun run dev` — env vars are read once at startup.
-4. The gateway must answer within 3 seconds or the app route aborts.
-
-## Process rows / foreground app don't update while other metrics do
-
-Gateway data only updates a process when the payload includes `ram_gb`/`ram_mb`, `cpu_pct`, or `connections` for it, and the name or `executable` must match what the app already has (for the mock gateway: `chrome.exe`, `vscode.exe`, `discord.exe`). See [Specs](specs.md#gateway-contract---get-librarian_gateway_urlapimetrics).
-
-## Copilot says the API key is missing
-
-`GEMINI_API_KEY` is not set (HTTP 503). Add it to `.env.local` and restart the dev server. This is the only feature that needs it — everything else works without it.
+1. Check `curl http://localhost:4319/api/metrics`.
+2. Check `GET /api/telemetry` in the browser or network tab.
+   - `503 {"source":"mock", ...}` → read the `reason`: `Gateway unreachable` (nothing on the port) or `Gateway returned <status>` (gateway responded with an error)
+   - `200 {"source":"gateway", ...}` → data is arriving; the next poll updates the UI within 2 seconds.
+3. If `LIBRARIAN_GATEWAY_URL` points at another host, confirm it is reachable from the Next.js server and returns the expected payload shape (`docs/specs.md`).
 
 ## Copilot gives an error instead of a diagnosis
 
-Check `/api/metrics` for `cortexos_copilot_unavailable_total{reason}`:
-- `upstream_error` — Gemini call failed (quota, network, bad key). The route retries once before failing.
-- `empty_response` — model returned nothing; retry the question.
-- Requests time out at 20 seconds.
+- Open **Copilot**: the header names the active provider/model or the missing environment variable.
+- `GET /api/copilot` returns the selected provider and `configured` flag without exposing keys.
+- `503 missing_api_key` — set the key named in the message (`GEMINI_API_KEY`, `OPENROUTER_API_KEY` or `NVIDIA_API_KEY`) and restart the dev server. With `AI_PROVIDER=ollama` no key is needed.
+- `503 invalid_config` — `AI_PROVIDER` is unknown or `OLLAMA_BASE_URL` is malformed. Use `gemini`, `openrouter`, `nvidia` or `ollama`.
+- `500 upstream_error` — the provider rejected the request (quota, bad key, unavailable model, network, timeout). The message names the provider and HTTP status; check the model variable.
+- `502 empty_response` — the model returned empty or non-contract JSON. Retry, or switch to a stronger model for the selected provider.
+- `500 Could not reach Ollama` — run `ollama serve`, confirm `OLLAMA_BASE_URL`, and pull the model named by `OLLAMA_MODEL`.
+- `cortexos_copilot_unavailable_total{reason}` in `/api/metrics` counts each failure category.
 
-## Telemetry graph looks stale or stuck after loading the app
+## Execution Bridge says "Gateway offline"
 
-Old state is persisted in `localStorage`. It is migrated/validated on load, but if a chart freezes, do a hard reload (the store rehydrates) or clear site data in DevTools → Application → Local Storage.
+The app could not reach the local execution gateway.
 
-## Stale build after pulling new code
+1. Start it: `GATEWAY_PIN="your-long-pin" bun run gateway-server.ts`.
+2. Check `curl http://localhost:4319/api/health`. It must return `"service":"cortexos-execution-gateway"`. If it returns `404` or telemetry JSON, that port is occupied by another gateway (for example `mock-gateway.ts`). Run the execution gateway on another port and set the app's URL:
 
-A leftover `.next` cache can break `bun run build`. Clear it and rebuild:
+   ```bash
+   GATEWAY_PIN="your-long-pin" EXECUTION_GATEWAY_PORT=4320 bun run gateway-server.ts
+   # .env.local
+   EXECUTION_GATEWAY_URL="http://localhost:4320"
+   ```
 
-```bash
-bun run clean
-bun run build
-```
+3. `LIBRARIAN_GATEWAY_URL` and `EXECUTION_GATEWAY_URL` must point to localhost. The app refuses non-loopback execution URLs by design.
+4. A cloud-hosted preview cannot reach a gateway on your own PC. Run the app locally on the desktop for real actions.
 
-## Undo didn't reverse an action
+## Execution Bridge buttons are disabled or return 403/501/503
 
-Undo covers optimizations, cleanups, startup disables, desktop organization and rule executions. It does not cover incident status changes or resolved-by-timeout alerts. If a toast has no Undo button, the action type isn't undoable.
+- **Connected on linux/macOS, buttons disabled** — process, startup and shell actions are implemented for Windows only. `/api/execute` returns `501 unsupported_platform` elsewhere.
+- **`403 pin_required` / `invalid_pin`** — the action needs the PIN. Either set `GATEWAY_PIN` in the Next.js environment too (the app adds it automatically) or type it into the panel's Execution PIN field. The PIN is at least 8 characters.
+- **`503 pin_not_configured`** — the gateway was started without `GATEWAY_PIN`. Restart it with a PIN of 8+ characters.
+- **`403 forbidden_origin`** — the gateway refuses browser-origin requests. Call it through `/api/execution`, not directly from a web page.
+- **`400 invalid_action`** — the target failed validation (path characters, protected system process, unsupported cleanup target, missing reason). Use a plain process name such as `chrome.exe`.
+- **`500` / action reports failure** — read the output shown inline and in Recent executions. A process may have exited already, the task may need an elevated gateway shell, or a file may be locked. `clean_path` skips locked temp items and reports the count.
 
-## Auto-execution didn't run my rule
+## Audit list is empty after running an action
 
-Auto-execution is opt-in (toggle in Startup & Rules), fires only at ≥95% decision confidence, and only for safe actions (cleanup / startup disable). Lower-confidence items land as "Review" decisions you approve manually. Use the Rule Simulator to check whether the rule would trigger at all.
+The gateway appends to `EXECUTION_AUDIT_LOG` (default `~/.cortexos/execution-audit.jsonl`). Check that the gateway process can write that directory. Entries appear newest first after the panel refreshes; `/api/execution` returns the latest eight and `/api/audit?limit=50` on the gateway returns up to fifty.
 
-## Health / quality checks
+## Frontend styles or build cache look stale
 
-```bash
-bunx tsc --noEmit   # types
-bun run lint        # lint
-bun test            # unit tests
-bun run build       # production build
-```
+Run `bun run clean` then restart the dev server or rebuild. A production build overwrites `.next`; restart the dev server after building.
 
-If CI is red, run these locally first — CI runs exactly these four.
+## Type or lint failures
 
-## Still stuck
-
-Open an issue at https://github.com/huri70459-png/cortexos-mission-control/issues with the `/api/telemetry` response and the output of the failing check command.
+Run `bunx tsc --noEmit` and `bun run lint`. The test suite is `bun test`; it includes router and execution-gateway tests that use temporary directories and an ephemeral localhost port.

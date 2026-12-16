@@ -6,48 +6,55 @@ The data flow from your machine to the pixels on screen, in one pass.
 
 Two sources feed the app, in priority order:
 
-1. **Gateway (real telemetry).** `app/api/telemetry/route.ts` is a server route that fetches `GET ${LIBRARIAN_GATEWAY_URL}/api/metrics` with a 3-second `AbortController` timeout and `cache: 'no-store'`. On success it returns `{ source: 'gateway', data }`. On any failure (unreachable, non-2xx) it returns `{ source: 'mock', reason }` with HTTP 503.
-2. **Simulation.** `lib/cortex-engine.ts` generates the initial dataset (processes, storage, incidents, 96-frame timeline) and advances a simulation tick on every poll where the gateway is unavailable.
+1. **Gateway** — `GET ${LIBRARIAN_GATEWAY_URL}/api/metrics` on port 4319. `mock-gateway.ts` serves a demo payload; the real Cortex Signal Desk serves live data in the same shape.
+2. **Simulation** — `tickLiveTelemetry` in `lib/cortex-engine.ts` generates plausible changes when the gateway is unreachable, used by the DVR and demo experience.
 
-`hooks/useRealTelemetry.ts` polls `/api/telemetry` every 2 seconds, merges gateway data when present and otherwise triggers the simulation tick.
+`hooks/useRealTelemetry.ts` polls `/api/telemetry` every 2 seconds. `app/api/telemetry/route.ts` fetches the gateway with a 3-second timeout and `cache: 'no-store'`; on success it returns `{ source: 'gateway', snapshot }`, otherwise `{ source: 'mock', reason }` with HTTP 503. `mapGatewaySnapshot` in `lib/telemetry-bridge.ts` normalizes payload aliases into the internal metrics shape.
 
-## 2. Normalization
+## 2. State
 
-Raw gateway payloads arrive in whatever shape the gateway uses. `lib/telemetry-bridge.ts` (`mapGatewaySnapshot`) normalizes them:
+`stores/cortexStore.ts` (Zustand + persist) holds telemetry, processes, startup apps, rules, incidents, toasts, optimisation plan and UI state. `mergeCortexState` validates persisted data so an older saved shape cannot crash a view.
 
-- Every metric is read from a list of aliases, so `cpu_usage_pct`, `cpu_pct`, `cpuPct` and `cpu` all map to `SystemMetrics.cpuPct` (see the `METRIC_KEYS` table in the file for the full list).
-- Values are clamped: CPU/GPU percentages cap at 100, `ramUsedGb` cannot exceed `ramTotalGb`, `diskUsedGb` cannot exceed `diskTotalGb`, negatives are rejected.
-- Process RAM accepts `ram_gb` directly or `ram_mb` / `memory_mb` (divided by 1024).
-- Up to 8 `connections` per process become `NetworkEndpoint` objects (IP, port, optional domain, bytes sent/received, TCP/UDP).
-- A top-level `active_foreground_app` (or camelCase variants) drives context-aware goal mode.
+## 3. Engine
 
-## 3. State
+`lib/cortex-engine.ts` computes health scores, risk evaluations, optimisation plans, rule simulations, safe auto-decisions, DVR series and report content. Pure functions are unit-tested in `lib/cortex-engine.test.ts`.
 
-`stores/cortexStore.ts` (Zustand) is the single source of truth: metrics, time series per range, processes, storage, startup apps, automation rules, alerts, incidents, activity log, DVR snapshots, toasts, Copilot context and undo/redo history. State persists to `localStorage` and is migrated/validated on rehydration, so an older saved state cannot crash a newer view.
+## 4. Copilot request path
 
-## 4. Analysis engine
+1. The Copilot view posts `{ question, snapshot, context }` to `/api/copilot`.
+2. The route validates the request and snapshot size, then calls `runCopilotAnalysis` in `lib/ai-router.ts`.
+3. The router reads `AI_PROVIDER` and selects a provider adapter:
+   - **Gemini** — `@google/genai` interactions API with JSON schema output.
+   - **OpenRouter** — `POST https://openrouter.ai/api/v1/chat/completions` with `response_format: json_object`.
+   - **NVIDIA NIM** — `POST https://integrate.api.nvidia.com/v1/chat/completions` in the same OpenAI-compatible shape.
+   - **Ollama** — `POST ${OLLAMA_BASE_URL}/api/chat` with `format: 'json'`, no API key.
+4. Provider text is parsed and validated (`parseCopilotAnalysis`): required text fields, confidence 0–100, findings, and an `actionType` from the allowed set. Invalid output becomes a clean `invalid_response` error.
+5. The route returns `{ analysis, provider, model }`. `GET /api/copilot` returns the active `{ provider, label, model, configured, missingEnv? }` without exposing keys.
 
-`lib/cortex-engine.ts` holds the pure functions the UI calls:
+Missing keys return 503 before any network call. Upstream failures return 500; empty or invalid model output returns 502. Each outcome increments the Prometheus counters exposed by `/api/metrics`.
 
-- Health score from weighted factors (CPU, RAM, disk, boot, leaks).
-- `buildOptimizationPlan` — ranks every recommended fix (process, storage, startup, desktop) into one plan with per-item and total projected gains.
-- `computeSmartScanSummary` — reduces the whole state to the three Smart Scan action cards.
-- Root-cause insight, "What changed" baseline comparison, risk scoring, and the rule simulator (tests a rule against a simulated 96% spike without mutating state).
+## 5. Simulated actions and safety
 
-All of these are unit-tested in `lib/cortex-engine.test.ts`.
+Process, storage, desktop and startup changes in the main views are applied to the store by engine functions. Plans that change multiple items go through the review modal. `autoExecuteSafeDecisions` runs only actions with at least 95% confidence and low risk. These paths never touch the operating system.
 
-## 5. AI Copilot
+## 6. Privileged execution path
 
-`POST /api/copilot` sends the operator's question plus the live telemetry snapshot to Gemini (`@google/genai`, model `gemini-3.5-flash-lite`, 20 s timeout, 2 retries) with a JSON schema enforced response: summary, primary/secondary cause, confidence, findings and 1–3 `suggestedActions` typed as `optimize_all | optimize_process | clean_storage | organize_desktop | disable_startup`. Clicking a process, incident or plan item adds an "Operator Focus" line so the answer targets the selection. Without `GEMINI_API_KEY` the route answers 503 and the UI says the key is missing — nothing else degrades.
+Real actions use a separate, explicit bridge:
 
-## 6. Actions & safety
+1. The operator clicks an action in **Processes → Execution Bridge**, reviews the confirmation and confirms.
+2. `hooks/useAgenticExecution.ts` posts `{ action, pin? }` to `/api/execution`.
+3. `app/api/execution/route.ts` validates the action with the shared policy in `lib/execution-types.ts`, resolves the gateway URL (`EXECUTION_GATEWAY_URL`, else `LIBRARIAN_GATEWAY_URL`), refuses anything that is not loopback, adds `GATEWAY_PIN` from the server environment when present, and forwards to `${gateway}/api/execute`. The PIN is never returned to the client.
+4. `gateway-server.ts` (implemented in `lib/execution-gateway.ts`) re-validates the action, enforces JSON-only requests with no browser `Origin`, checks the PIN for protected actions, and dispatches:
+   - Process and shell actions: `lib/execution-commands.ts` builds a fixed executable + argv command; `execFile` runs it with a 10-second timeout, no shell.
+   - Cleanup: `cleanDirectoryContents` deletes entries inside the approved temp root, skipping locked items.
+5. The gateway appends an audit entry (`~/.cortexos/execution-audit.jsonl` by default) with action, target, reason, output, duration and result. The browser refreshes `/api/execution`, which returns gateway health plus the latest audit entries.
 
-Actions are applied in this order: plan proposed → (opt-in) pre-execution review modal → apply with per-item gains and health projection → toast with Undo. Undo/redo history covers optimizations, cleanups, startup disables and rule executions. Confidence-based auto-execution (opt-in in Startup & Rules) runs only "safe" actions (cleanup / startup disable) at ≥95% confidence and logs every run to Activity.
+The execution gateway is deliberately separate from `mock-gateway.ts`: the mock telemetry server cannot execute actions. On non-Windows hosts only the health/audit endpoints are useful; Windows-only actions return 501.
 
 ## 7. Observability
 
-`lib/metrics.ts` keeps per-process counters/histograms and `GET /api/metrics` renders them as Prometheus text. The Copilot route records `cortexos_http_requests_total`, `cortexos_http_request_duration_seconds` and `cortexos_copilot_unavailable_total{reason}` (missing_api_key / empty_response / upstream_error). `monitoring/` ships the SLO, Prometheus alerts/rules, a Grafana dashboard JSON and runbooks.
+`lib/metrics.ts` keeps per-process counters/histograms and `GET /api/metrics` renders them as Prometheus text. Both Copilot routes and `/api/execution` record `cortexos_http_requests_total` and latency; Copilot also records `cortexos_copilot_unavailable_total{reason}`. Prometheus rules, SLOs, alerts and runbooks live under `monitoring/`.
 
-## 8. Diagnostic reports
+## 8. Reports and docs
 
-`lib/diagnostic-report.ts` serializes the current state (health, Smart Scan summary, factors, processes, incidents, recommendations) to Markdown and the Command Center's **Export Report** button downloads it as a `.md` file.
+`lib/diagnostic-report.ts` renders a Markdown report of health, scan and incident state. `app/api/docs/route.ts` serves README, CHANGELOG and the five guides in `docs/`; slugs are validated so only markdown files in those locations are readable.

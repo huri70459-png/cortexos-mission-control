@@ -25,6 +25,12 @@ A single health gauge and three one-click actions (Free Memory, Speed Up Boot, I
 - `/api/copilot` uses Google GenAI with JSON schema enforcement and returns a clear error when `GEMINI_API_KEY` is not set.
 - Telemetry and degraded responses are instrumented and exposed as Prometheus metrics at `/api/metrics`.
 
+### Model-agnostic Copilot router
+`lib/ai-router.ts` routes Copilot analysis to **Gemini**, **OpenRouter**, **NVIDIA NIM** or a **local Ollama** model. Pick one with `AI_PROVIDER`; each provider has its own key and model override. The Copilot header shows the active model route, and every provider response is validated against the same Copilot JSON contract before it reaches the UI.
+
+### Privileged execution bridge
+The **Processes** view includes an **Execution Bridge** panel. When the local `gateway-server.ts` is running, confirmed actions (end process, change priority, toggle startup approval, clean user temp, empty Recycle Bin) execute on the desktop instead of only being simulated. Actions are allowlisted and validated on both the app server and gateway, PIN-protected when elevated or destructive, run through fixed argv commands without a shell, and appended to a JSONL audit log. The browser talks only to `/api/execution`; the gateway stays on `127.0.0.1:4319`.
+
 ### Digital Twin & DVR Playback
 - Scrub through historical system states with the timeline DVR.
 - Telemetry charts shade anomaly windows that correlate spikes with incidents.
@@ -51,13 +57,15 @@ A single health gauge and three one-click actions (Free Memory, Speed Up Boot, I
 - Recharts and React Flow
 - Framer Motion (`motion/react`)
 - Bun test runner, ESLint, TypeScript strict mode
-- `@google/genai` for Copilot
+- `@google/genai` for Gemini, plus a shared OpenAI-compatible/Ollama router (`lib/ai-router.ts`)
+- `gateway-server.ts` — localhost privileged execution gateway (`node:http`, `child_process.execFile`, JSONL audit log)
 
 ## Getting Started
 
 ### Prerequisites
 - Bun 1.2+ (Node.js 20+ also works for the app)
-- Optional: `GEMINI_API_KEY` for live Copilot diagnostics
+- Optional: an API key for one Copilot provider (`GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `NVIDIA_API_KEY`), or a local Ollama server
+- Optional for real desktop actions: Windows 10/11 and `GATEWAY_PIN` (8+ characters)
 
 ### Installation
 
@@ -71,9 +79,13 @@ cp .env.example .env.local
 `.env.local`:
 
 ```env
-GEMINI_API_KEY="your_gemini_api_key_here"
+AI_PROVIDER="gemini"          # or openrouter | nvidia | ollama
+GEMINI_API_KEY="your_key_here"
 LIBRARIAN_GATEWAY_URL="http://localhost:4319"
+GATEWAY_PIN="use-a-long-random-pin"
 ```
+
+Provider variables: `OPENROUTER_API_KEY` + `OPENROUTER_MODEL`, `NVIDIA_API_KEY` + `NVIDIA_MODEL`, or `OLLAMA_BASE_URL` + `OLLAMA_MODEL` (no key). See [docs/setup.md](docs/setup.md) for the full table.
 
 ### Running the App
 
@@ -93,6 +105,14 @@ With a local gateway:
    ```
 2. Start the app with `bun run dev`.
 3. Watch the Live Pulse indicator and the Processes view; `chrome.exe`, `vscode.exe` and `discord.exe` values update every 2 seconds while the gateway is reachable. Requests to `/api/telemetry` return `200` with `source: "gateway"`. Stop the mock server to see the fallback to simulated telemetry.
+
+With real desktop actions (Windows):
+
+```bash
+GATEWAY_PIN="use-a-long-random-pin" EXECUTION_GATEWAY_PORT=4320 bun run gateway-server.ts
+```
+
+Set `EXECUTION_GATEWAY_URL="http://localhost:4320"` in `.env.local` when the mock gateway (or another telemetry server) already occupies port 4319. If `GATEWAY_PIN` is also present in the Next.js server environment, `/api/execution` adds it automatically; otherwise the Execution Bridge panel asks for the PIN before a protected action. The mock gateway only serves telemetry — it does not execute anything.
 
 ## Testing & Quality
 
@@ -115,7 +135,8 @@ promtool check rules monitoring/alerts.yml
 Start with [docs/troubleshooting.md](docs/troubleshooting.md). Quick checks:
 
 - **Data never changes** — the gateway is down; `curl -s http://localhost:3000/api/telemetry` tells you why.
-- **Copilot errors** — `GEMINI_API_KEY` missing or quota exhausted; see `/api/metrics` for `cortexos_copilot_unavailable_total`.
+- **Copilot errors** — the configured provider's API key is missing or the provider failed; check `GET /api/copilot` and `/api/metrics` for `cortexos_copilot_unavailable_total`.
+- **Execution Bridge offline** — start `bun run gateway-server.ts` and refresh; see [docs/troubleshooting.md](docs/troubleshooting.md).
 - **Build fails after pulling** — run `bun run clean && bun run build`.
 
 ## Architecture Highlights
@@ -123,4 +144,6 @@ Start with [docs/troubleshooting.md](docs/troubleshooting.md). Quick checks:
 - `lib/cortex-engine.ts` contains pure state-transform functions tested in `lib/cortex-engine.test.ts`.
 - `stores/cortexStore.ts` is the single source of truth for telemetry, history, toasts, Copilot context and DVR state.
 - `hooks/useRealTelemetry.ts` polls `/api/telemetry` every 2 seconds and feeds real metrics to the store, falling back to the simulation tick when the gateway is unavailable.
+- `lib/ai-router.ts` owns provider selection, request shaping, timeouts and response validation for Copilot.
+- `lib/execution-types.ts` is the shared action allowlist/policy and validator; `lib/execution-gateway.ts` implements the localhost gateway, command dispatch, cleanup and audit log. `app/api/execution/route.ts` is the only browser-facing entry point and refuses non-loopback gateway URLs.
 - `monitoring/` holds SLOs, Prometheus alerts, dashboards and runbooks for the Copilot API.

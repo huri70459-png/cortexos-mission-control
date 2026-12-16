@@ -8,6 +8,7 @@ import { useCortexStore } from '@/stores/cortexStore';
 import { evaluateProcessRisk } from '@/lib/cortex-engine';
 import { MiniSparkline } from '@/components/TelemetryChart';
 import { ProcessDependencyGraph } from '@/components/ProcessDependencyGraph';
+import { ExecutionBridgePanel } from '@/components/ui/ExecutionBridgePanel';
 
 interface ProcessesViewProps {
   state: CortexState;
@@ -102,6 +103,11 @@ export function ProcessesView({
           </div>
         </div>
       </section>
+
+      <ExecutionBridgePanel
+        processes={state.processes}
+        focusExecutable={inspected?.executable}
+      />
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Process Risk Scoring List */}
