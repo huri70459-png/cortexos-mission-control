@@ -7,6 +7,7 @@ import {
   ArrowUpRight,
   Brain,
   Cpu,
+  Download,
   HardDrive,
   History,
   MemoryStick,
@@ -39,6 +40,7 @@ import {
   findIncidentFrameIndex,
 } from '@/lib/cortex-engine';
 import { useCortexStore } from '@/stores/cortexStore';
+import { downloadDiagnosticReport } from '@/lib/diagnostic-report';
 import { MiniSparkline } from '@/components/TelemetryChart';
 import { DvrTimelinePlayer } from '@/components/DvrTimelinePlayer';
 import { OptimizationPlanPanel } from '@/components/observability/OptimizationPlanPanel';
@@ -261,6 +263,16 @@ export function CommandCenterView({
           >
             <History className="w-3.5 h-3.5" aria-hidden="true" />
             Inspect Incident
+          </button>
+          <button
+            type="button"
+            onClick={() => downloadDiagnosticReport(state)}
+            aria-label="Export diagnostic report"
+            title="Export diagnostic report as Markdown"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 rounded-lg transition-colors whitespace-nowrap shrink-0"
+          >
+            <Download className="w-3.5 h-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">Export Report</span>
           </button>
           {insight.isDegraded && (
             <button

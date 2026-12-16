@@ -38,6 +38,7 @@ import {
   triggerAutomationRule,
   updateProcessChildNode,
 } from './cortex-engine';
+import { generateDiagnosticReport } from './diagnostic-report';
 import { serializePersistedState, useCortexStore } from '../stores/cortexStore';
 import { mapGatewaySnapshot } from './telemetry-bridge';
 import { mergeNetworkEndpoints } from './cortex-engine';
@@ -666,4 +667,25 @@ test('computeSmartScanSummary counts reclaimable RAM, boot delay and leaks, then
   assert.equal(done.bootDelaySec, 0);
   assert.equal(done.issueCount, 0);
   assert.equal(done.isHealthy, computeHealthBreakdown(fixed).score >= 85);
+});
+
+test('generateDiagnosticReport renders markdown with health, scan and sections', () => {
+  const state = createInitialCortexState();
+  const report = generateDiagnosticReport(state);
+  assert.ok(report.startsWith('# CortexOS Diagnostic Report'));
+  assert.ok(report.includes('**System Health Score:**'));
+  assert.ok(report.includes('## Smart Scan Summary'));
+  assert.ok(report.includes('## Health Factors'));
+  assert.ok(report.includes('## Top Processes'));
+  assert.ok(report.includes('## Active Incidents'));
+  assert.ok(report.includes('## AI Recommendations'));
+
+  const trimmed = generateDiagnosticReport(state, {
+    includeProcesses: false,
+    includeIncidents: false,
+    includeDecisions: false,
+  });
+  assert.ok(!trimmed.includes('## Top Processes'));
+  assert.ok(!trimmed.includes('## Active Incidents'));
+  assert.ok(!trimmed.includes('## AI Recommendations'));
 });
