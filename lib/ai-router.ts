@@ -150,7 +150,7 @@ function readString(source: Record<string, unknown>, key: string, maxLength: num
   return value.trim().slice(0, maxLength);
 }
 
-export function parseCopilotAnalysis(raw: unknown): Record<string, unknown> {
+export function parseJsonObject(raw: unknown): Record<string, unknown> {
   let value = raw;
   if (typeof value === 'string') {
     const withoutFence = value
@@ -172,6 +172,11 @@ export function parseCopilotAnalysis(raw: unknown): Record<string, unknown> {
   if (!isRecord(value)) {
     throw new AIProviderError('invalid_response', 'Model response was not a JSON object.');
   }
+  return value;
+}
+
+export function parseCopilotAnalysis(raw: unknown): Record<string, unknown> {
+  const value = parseJsonObject(raw);
 
   const confidence = value.confidencePct;
   if (typeof confidence !== 'number' || !Number.isFinite(confidence)) {
@@ -440,7 +445,7 @@ async function requestGemini(
   }
 }
 
-export async function runCopilotAnalysis(
+export async function runStructuredModelCall(
   input: CopilotRouterInput,
   schema: Schema,
   options: CopilotRouterOptions & { signal?: AbortSignal } = {},
@@ -486,8 +491,17 @@ export async function runCopilotAnalysis(
   }
 
   return {
-    analysis: parseCopilotAnalysis(raw),
+    analysis: parseJsonObject(raw),
     provider: config.provider,
     model: config.model,
   };
+}
+
+export async function runCopilotAnalysis(
+  input: CopilotRouterInput,
+  schema: Schema,
+  options: CopilotRouterOptions & { signal?: AbortSignal } = {},
+): Promise<CopilotRouterResult> {
+  const result = await runStructuredModelCall(input, schema, options);
+  return { ...result, analysis: parseCopilotAnalysis(result.analysis) };
 }

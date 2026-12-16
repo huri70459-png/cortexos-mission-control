@@ -377,3 +377,94 @@ test('gateway refuses protected actions without a configured PIN and Windows-onl
     await rm(sandbox, { recursive: true, force: true });
   }
 });
+
+test('agent endpoint enforces PIN, blocks destructive scripts and runs read_file/system info', async () => {
+  const sandbox = await mkdtemp(path.join(os.tmpdir(), 'cortexos-agent-'));
+  const sampleFile = path.join(sandbox, 'note.txt');
+  await writeFile(sampleFile, 'hello from disk', 'utf8');
+  const auditLogPath = path.join(sandbox, 'audit.jsonl');
+  const specs: CommandSpec[] = [];
+  const runner = async (spec: CommandSpec): Promise<CommandRunResult> => {
+    specs.push(spec);
+    return { success: true, output: 'tool output', exitCode: 0 };
+  };
+  const gateway = await startGateway({
+    pin: 'fixture-agent-pin-123',
+    platform: 'linux',
+    env: {},
+    auditLogPath,
+    runner,
+  });
+  try {
+    const post = (body: unknown, pin?: string) =>
+      fetch(`${gateway.base}/api/agent/execute`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(pin ? { 'X-Execution-Pin': pin } : {}),
+        },
+        body: JSON.stringify(body),
+      });
+
+    const noPin = await post({ tool_name: 'get_system_info', arguments: {} });
+    assert.equal(noPin.status, 403);
+    assert.equal(((await noPin.json()) as { code: string }).code, 'pin_required');
+
+    const blocked = await post(
+      { tool_name: 'execute_bash', arguments: { script: 'rm -rf /' } },
+      'fixture-agent-pin-123',
+    );
+    assert.equal(blocked.status, 403);
+    assert.equal(((await blocked.json()) as { code: string }).code, 'blocked_script');
+    assert.equal(specs.length, 0);
+
+    const unknown = await post({ tool_name: 'execute_cmd', arguments: {} }, 'fixture-agent-pin-123');
+    assert.equal(unknown.status, 400);
+
+    const powershell = await post(
+      { tool_name: 'execute_powershell', arguments: { script: 'Get-Date' } },
+      'fixture-agent-pin-123',
+    );
+    assert.equal(powershell.status, 501);
+    assert.equal(specs.length, 0);
+
+    const bash = await post(
+      { tool_name: 'execute_bash', arguments: { script: 'echo hi', timeout_ms: 999999 } },
+      'fixture-agent-pin-123',
+    );
+    assert.equal(bash.status, 200);
+    const bashBody = (await bash.json()) as { success: boolean; output: string };
+    assert.equal(bashBody.success, true);
+    assert.equal(bashBody.output, 'tool output');
+    assert.equal(specs[0].file, 'bash');
+
+    const read = await post(
+      { tool_name: 'read_file', arguments: { path: sampleFile } },
+      'fixture-agent-pin-123',
+    );
+    const readBody = (await read.json()) as { success: boolean; output: string };
+    assert.equal(read.status, 200);
+    assert.equal(readBody.success, true);
+    assert.equal(readBody.output, 'hello from disk');
+
+    const missing = await post(
+      { tool_name: 'read_file', arguments: { path: path.join(sandbox, 'missing.txt') } },
+      'fixture-agent-pin-123',
+    );
+    const missingBody = (await missing.json()) as { success: boolean; error: string };
+    assert.equal(missing.status, 200);
+    assert.equal(missingBody.success, false);
+    assert.match(missingBody.error, /not found/i);
+
+    const info = await post({ tool_name: 'get_system_info', arguments: {} }, 'fixture-agent-pin-123');
+    const infoBody = (await info.json()) as { success: boolean; output: string };
+    assert.equal(info.status, 200);
+    assert.equal(infoBody.success, true);
+    const parsed = JSON.parse(infoBody.output) as { platform: string; cpuCount: number };
+    assert.equal(parsed.platform, 'linux');
+    assert.ok(parsed.cpuCount >= 1);
+  } finally {
+    await gateway.close();
+    await rm(sandbox, { recursive: true, force: true });
+  }
+});

@@ -14,6 +14,7 @@ import {
   type ExecutionResult,
 } from './execution-types';
 import { buildActionCommand, type CommandSpec } from './execution-commands';
+import { AGENT_TOOL_REGISTRY, validateAgentToolCall } from './agent-tools';
 
 export const DEFAULT_EXECUTION_PORT = 4319;
 export const MIN_PIN_LENGTH = 8;
@@ -364,6 +365,157 @@ async function handleExecute(
   sendJson(res, 200, result);
 }
 
+const MAX_AGENT_OUTPUT_CHARS = 4000;
+const MAX_AGENT_FILE_CHARS = 256 * 1024;
+const MAX_AGENT_TIMEOUT_MS = 30_000;
+
+function truncateAgentOutput(value: string): string {
+  return value.trim().slice(0, MAX_AGENT_OUTPUT_CHARS);
+}
+
+function requireBrowserSafeRequest(req: IncomingMessage, res: ServerResponse): boolean {
+  if (req.headers.origin) {
+    sendJson(res, 403, { error: 'Browser-origin requests are not accepted.', code: 'forbidden_origin' });
+    return false;
+  }
+  const contentType = req.headers['content-type'] ?? '';
+  if (!contentType.toLowerCase().startsWith('application/json')) {
+    sendJson(res, 415, { error: 'Content-Type must be application/json.', code: 'unsupported_media_type' });
+    return false;
+  }
+  return true;
+}
+
+function requireExecutionPin(
+  req: IncomingMessage,
+  res: ServerResponse,
+  runtime: GatewayRuntime,
+): boolean {
+  if (!pinIsConfigured(runtime.pin)) {
+    sendJson(res, 503, {
+      error: `Execution PIN is not configured. Start the gateway with GATEWAY_PIN (at least ${MIN_PIN_LENGTH} characters).`,
+      code: 'pin_not_configured',
+    });
+    return false;
+  }
+  const header = req.headers['x-execution-pin'];
+  const provided = typeof header === 'string' ? header : '';
+  if (!provided) {
+    sendJson(res, 403, { error: 'This action requires the execution PIN.', code: 'pin_required' });
+    return false;
+  }
+  if (!pinMatches(provided, runtime.pin)) {
+    sendJson(res, 403, { error: 'The execution PIN is incorrect.', code: 'invalid_pin' });
+    return false;
+  }
+  return true;
+}
+
+async function handleAgentTool(
+  req: IncomingMessage,
+  res: ServerResponse,
+  runtime: GatewayRuntime,
+): Promise<void> {
+  if (!requireBrowserSafeRequest(req, res)) return;
+
+  const body = await readJsonBody(req);
+  const validation = validateAgentToolCall(
+    isRecord(body)
+      ? { tool_name: body.tool_name, arguments: body.arguments }
+      : { tool_name: undefined, arguments: undefined },
+  );
+  if (!validation.ok) {
+    sendJson(res, validation.code === 'blocked_script' ? 403 : 400, {
+      error: validation.error,
+      code: validation.code,
+    });
+    return;
+  }
+
+  const { toolName, args } = validation.value;
+  const definition = AGENT_TOOL_REGISTRY[toolName];
+  if (definition.requiresPin && !requireExecutionPin(req, res, runtime)) return;
+
+  if (definition.windowsOnly && runtime.platform !== 'win32') {
+    sendJson(res, 501, {
+      error: `${toolName} is only supported on Windows hosts.`,
+      code: 'unsupported_platform',
+    });
+    return;
+  }
+
+  const startedAt = performance.now();
+  const timestamp = runtime.now().toISOString();
+  let success = false;
+  let output = '';
+  let error: string | undefined;
+
+  try {
+    if (toolName === 'execute_powershell' || toolName === 'execute_bash') {
+      const script = typeof args.script === 'string' ? args.script : '';
+      const requestedTimeout = typeof args.timeout_ms === 'number' ? args.timeout_ms : COMMAND_TIMEOUT_MS;
+      const timeoutMs = Math.min(MAX_AGENT_TIMEOUT_MS, Math.max(1000, requestedTimeout));
+      const spec: CommandSpec =
+        toolName === 'execute_powershell'
+          ? {
+              file: 'powershell.exe',
+              args: ['-NoProfile', '-NonInteractive', '-Command', script],
+            }
+          : { file: 'bash', args: ['-c', script] };
+      const result = await runtime.runner(spec, timeoutMs);
+      success = result.success;
+      output = truncateAgentOutput(result.output);
+      if (!success) {
+        error = output || `Command exited with code ${result.exitCode ?? 'unknown'}.`;
+      }
+    } else if (toolName === 'read_file') {
+      const filePath = typeof args.path === 'string' ? args.path : '';
+      const contents = await readFile(filePath, { encoding: 'utf8', flag: 'r' });
+      success = true;
+      output = contents.slice(0, MAX_AGENT_FILE_CHARS);
+    } else if (toolName === 'get_system_info') {
+      const cpus = os.cpus();
+      const totalMem = os.totalmem();
+      const freeMem = os.freemem();
+      const info = {
+        platform: runtime.platform,
+        osRelease: os.release(),
+        arch: os.arch(),
+        hostname: os.hostname(),
+        cpuModel: cpus[0]?.model ?? 'unknown',
+        cpuCount: cpus.length,
+        totalMemoryGb: Number((totalMem / 1024 ** 3).toFixed(2)),
+        freeMemoryGb: Number((freeMem / 1024 ** 3).toFixed(2)),
+        uptimeSeconds: Math.round(os.uptime()),
+        loadAverage: os.loadavg().map((n) => Number(n.toFixed(2))),
+      };
+      success = true;
+      output = JSON.stringify(info, null, 2);
+    }
+  } catch (caught) {
+    success = false;
+    const code = isRecord(caught) && typeof caught.code === 'string' ? caught.code : '';
+    if (code === 'ENOENT') {
+      error = 'File or executable not found.';
+    } else if (code === 'EACCES' || code === 'EPERM') {
+      error = 'Permission denied.';
+    } else {
+      error = caught instanceof Error ? caught.message : 'Tool execution failed.';
+    }
+    output = truncateAgentOutput(error);
+  }
+
+  sendJson(res, 200, {
+    success,
+    tool_name: toolName,
+    output,
+    ...(error ? { error } : {}),
+    timestamp,
+    durationMs: Math.round(performance.now() - startedAt),
+    platform: runtime.platform,
+  });
+}
+
 export function createExecutionGateway(options: ExecutionGatewayOptions = {}): Server {
   const runtime: GatewayRuntime = {
     pin: options.pin?.trim() || undefined,
@@ -422,6 +574,15 @@ export function createExecutionGateway(options: ExecutionGatewayOptions = {}): S
             return;
           }
           await handleExecute(req, res, runtime);
+          return;
+        }
+
+        if (pathname === '/api/agent/execute') {
+          if (method !== 'POST') {
+            sendJson(res, 405, { error: 'Method not allowed.' }, { Allow: 'POST' });
+            return;
+          }
+          await handleAgentTool(req, res, runtime);
           return;
         }
 

@@ -7,6 +7,7 @@ export type NavSection =
   | 'desktop-ai'
   | 'startup-rules'
   | 'copilot'
+  | 'agent'
   | 'alerts-reports'
   | 'docs';
 

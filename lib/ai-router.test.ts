@@ -211,3 +211,80 @@ test('unknown providers fail with a clear configuration error', async () => {
     (error: unknown) => error instanceof AIProviderError && error.code === 'unknown_provider',
   );
 });
+
+test('agent loop plans, calls a tool, observes and returns a final answer', async () => {
+  const { runAgentTask } = await import('./agent-loop');
+  const decisions = [
+    {
+      thought: 'Check system info first.',
+      isFinal: false,
+      toolName: 'get_system_info',
+      arguments: {},
+      finalAnswer: '',
+    },
+    {
+      thought: 'I have enough data.',
+      isFinal: true,
+      toolName: '',
+      arguments: {},
+      finalAnswer: 'Host is healthy.',
+    },
+  ];
+  let stepIndex = 0;
+  const observed: string[] = [];
+  const fetchImpl = (async (url: string) => {
+    if (url === '/api/agent/step') {
+      const decision = decisions[Math.min(stepIndex, decisions.length - 1)];
+      stepIndex += 1;
+      return new Response(JSON.stringify({ decision }), { status: 200 });
+    }
+    observed.push(url);
+    return new Response(
+      JSON.stringify({ success: true, output: '{"platform":"linux"}' }),
+      { status: 200 },
+    );
+  }) as unknown as typeof fetch;
+
+  const result = await runAgentTask({
+    task: 'Report host health',
+    pin: 'fixture-pin-123',
+    fetchImpl,
+  });
+  assert.equal(result.success, true);
+  assert.equal(result.finalAnswer, 'Host is healthy.');
+  assert.equal(result.steps.length, 1);
+  assert.equal(result.steps[0].toolName, 'get_system_info');
+  assert.equal(observed.length, 1);
+});
+
+test('agent loop blocks repeated identical tool calls', async () => {
+  const { runAgentTask } = await import('./agent-loop');
+  let toolCalls = 0;
+  let stepIndex = 0;
+  const fetchImpl = (async (url: string) => {
+    if (url === '/api/agent/step') {
+      stepIndex += 1;
+      const isLast = stepIndex >= 3;
+      return new Response(
+        JSON.stringify({
+          decision: {
+            thought: 'Run same command again.',
+            isFinal: isLast,
+            toolName: isLast ? '' : 'execute_bash',
+            arguments: { script: 'echo hi' },
+            finalAnswer: isLast ? 'Done.' : '',
+          },
+        }),
+        { status: 200 },
+      );
+    }
+    toolCalls += 1;
+    return new Response(JSON.stringify({ success: true, output: 'hi' }), { status: 200 });
+  }) as unknown as typeof fetch;
+
+  const result = await runAgentTask({ task: 'test loop guard', fetchImpl, maxIterations: 4 });
+  assert.equal(result.success, true);
+  assert.equal(toolCalls, 1);
+  assert.equal(result.steps.length, 2);
+  assert.equal(result.steps[1].error, 'repeated_tool_call');
+});

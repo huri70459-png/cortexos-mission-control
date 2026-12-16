@@ -19,6 +19,7 @@ import {
   RotateCcw,
   Sliders,
   Sparkles,
+  Terminal,
   X,
   Zap,
 } from 'lucide-react';
@@ -44,6 +45,7 @@ import { StorageView } from '@/components/views/StorageView';
 import { DesktopAiView } from '@/components/views/DesktopAiView';
 import { StartupRulesView } from '@/components/views/StartupRulesView';
 import { CopilotView } from '@/components/views/CopilotView';
+import { AgentView } from '@/components/views/AgentView';
 import { AlertsReportsView } from '@/components/views/AlertsReportsView';
 import { DocsView } from '@/components/views/DocsView';
 import { ReviewModal } from '@/components/ui/ReviewModal';
@@ -63,6 +65,7 @@ const NAV_ITEMS: Array<{
   { id: 'desktop-ai', label: 'Desktop AI', icon: FolderKanban },
   { id: 'startup-rules', label: 'Startup & Rules', icon: Sliders },
   { id: 'copilot', label: 'AI Copilot', icon: Bot },
+  { id: 'agent', label: 'Agent', icon: Terminal },
   { id: 'alerts-reports', label: 'Alerts & Reports', icon: Bell },
   { id: 'docs', label: 'Docs', icon: BookOpen },
 ];
@@ -521,6 +524,8 @@ export function CortexMissionControl() {
                   onExecuteSuggestion={handleExecuteSuggestion}
                 />
               )}
+
+              {activeSection === 'agent' && <AgentView />}
 
               {activeSection === 'alerts-reports' && (
                 <AlertsReportsView
