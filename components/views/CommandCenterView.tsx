@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Activity,
   ArrowUpRight,
@@ -124,6 +124,7 @@ export function CommandCenterView({
   const rootCauseReport = computeRootCauseInsightReport(state);
   const twinStatus = computeDigitalTwinStatus(state, streaming);
 
+  const reduceMotion = useReducedMotion();
   const highImpactProcs = state.processes.filter(
     (p) => !p.optimized && (p.impact === 'High' || p.isLeakSuspected),
   );
@@ -349,17 +350,19 @@ export function CommandCenterView({
                 ? `${highImpactProcs.length} bottlenecks · ${reclaimableGb} GB reclaimable`
                 : 'All workloads nominal'}
             </p>
-            <button
+            <motion.button
               type="button"
               onClick={onOptimizeAll}
               disabled={highImpactProcs.length === 0}
+              whileHover={!reduceMotion && highImpactProcs.length > 0 ? { scale: 1.02 } : undefined}
+              whileTap={!reduceMotion && highImpactProcs.length > 0 ? { scale: 0.98 } : undefined}
               className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-accent-strong hover:bg-accent-hover disabled:bg-accent-dim disabled:text-slate-200 disabled:cursor-default rounded-lg transition-colors"
             >
               <Zap className="w-3.5 h-3.5" aria-hidden="true" />
               {highImpactProcs.length > 0
                 ? `Optimize Now (${potentialRamGain} GB)`
                 : 'System Optimized'}
-            </button>
+            </motion.button>
             <button
               type="button"
               onClick={() => setRootCauseOpen(true)}

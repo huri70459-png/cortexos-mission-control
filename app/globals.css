@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+html {
+  scroll-padding-top: 5rem;
+}
+
 @theme {
   /* Palette: ops terminal — graphite surfaces, one signal accent, status colours reserved for health */
   --color-bg: #0a0d12;

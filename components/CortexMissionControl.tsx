@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Activity,
   Bell,
@@ -63,6 +63,7 @@ export function CortexMissionControl() {
   const state = useCortexStore((s) => s.cortex);
   const hydrated = useCortexStore((s) => s.hydrated);
   const streaming = useCortexStore((s) => s.streaming);
+  const reduceMotion = useReducedMotion();
 
   const highImpactProcs = state.processes.filter(
     (p) => !p.optimized && (p.impact === 'High' || p.isLeakSuspected),
@@ -413,15 +414,17 @@ export function CortexMissionControl() {
               <span className="hidden md:inline">Ask Copilot</span>
               <kbd className="hidden lg:inline font-mono text-[10px] text-muted">⌘K</kbd>
             </button>
-            <button
+            <motion.button
               type="button"
               onClick={hydrated ? handleOptimizeAll : undefined}
               disabled={!hydrated || highImpactProcs.length === 0}
+              whileHover={!reduceMotion && highImpactProcs.length > 0 ? { scale: 1.02 } : undefined}
+              whileTap={!reduceMotion && highImpactProcs.length > 0 ? { scale: 0.98 } : undefined}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 bg-accent-strong border-accent hover:bg-accent-hover text-white disabled:opacity-70 disabled:cursor-default"
             >
               <Zap className="w-3.5 h-3.5" aria-hidden="true" />
               {highImpactProcs.length > 0 ? 'Resolve Bottlenecks' : 'System Optimized'}
-            </button>
+            </motion.button>
             <button
               type="button"
               onClick={() => setHudOpen((o) => !o)}

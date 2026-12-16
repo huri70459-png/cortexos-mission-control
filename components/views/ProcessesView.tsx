@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import { AlertTriangle, Bot, CheckCircle2, Search, ShieldCheck, Zap } from 'lucide-react';
 import type { CortexState } from '@/lib/cortex-types';
 import { useCortexStore } from '@/stores/cortexStore';
@@ -29,6 +30,7 @@ export function ProcessesView({
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string>(state.processes[0]?.id ?? 'chrome');
   const openCopilotContext = useCortexStore((s) => s.openCopilotContext);
+  const reduceMotion = useReducedMotion();
 
   const filtered = state.processes.filter((proc) => {
     const matchesQuery =
@@ -137,8 +139,12 @@ export function ProcessesView({
                 return (
                   <div
                     key={proc.id}
-                    className={`p-4 transition-colors ${
-                      isSelected ? 'bg-accent-strong/[0.09]' : 'hover:bg-white/[0.03]'
+                    className={`p-4 border-l-2 transition-colors duration-500 ease-out ${
+                      proc.optimized
+                        ? 'bg-ok/[0.08] border-l-ok'
+                        : isSelected
+                          ? 'bg-accent-strong/[0.09] border-l-transparent'
+                          : 'border-l-transparent hover:bg-white/[0.03]'
                     }`}
                   >
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -199,19 +205,39 @@ export function ProcessesView({
                         </button>
 
                         {proc.optimized ? (
-                          <span className="inline-flex items-center gap-1 text-xs font-medium text-ok whitespace-nowrap">
-                            <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                            Safe
-                          </span>
+                          <motion.span
+                            initial={reduceMotion ? false : { scale: 0.8, opacity: 0, x: 10 }}
+                            animate={{ scale: 1, opacity: 1, x: 0 }}
+                            transition={{ type: 'spring', stiffness: 400, damping: 25 }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-ok bg-ok/10 border border-ok/30 rounded-lg whitespace-nowrap shrink-0"
+                          >
+                            <motion.span
+                              initial={reduceMotion ? false : { scale: 0, rotate: -45 }}
+                              animate={{ scale: 1, rotate: 0 }}
+                              transition={{
+                                delay: reduceMotion ? 0 : 0.1,
+                                type: 'spring',
+                                stiffness: 500,
+                                damping: 15,
+                              }}
+                              className="inline-flex"
+                            >
+                              <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                            </motion.span>
+                            Optimized
+                          </motion.span>
                         ) : (
-                          <button
+                          <motion.button
                             type="button"
                             onClick={() => onOptimizeProcess(proc.id)}
                             aria-label={`Optimize ${proc.name}`}
-                            className="px-3 py-1.5 text-xs font-medium text-white bg-accent-strong hover:bg-accent-hover rounded-lg transition-colors whitespace-nowrap"
+                            whileHover={reduceMotion ? undefined : { scale: 1.02 }}
+                            whileTap={reduceMotion ? undefined : { scale: 0.98 }}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-accent-strong hover:bg-accent-hover rounded-lg transition-colors whitespace-nowrap shrink-0 shadow-sm shadow-accent-strong/20"
                           >
+                            <Zap className="w-3.5 h-3.5" aria-hidden="true" />
                             Execute Fix
-                          </button>
+                          </motion.button>
                         )}
                       </div>
                     </div>
