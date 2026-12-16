@@ -439,6 +439,14 @@ export interface CopilotContext {
   prompt: string;
 }
 
+export interface RuleSimulationResult {
+  ruleId: string;
+  triggered: boolean;
+  message: string;
+}
+
+export type TelemetrySource = 'gateway' | 'simulated';
+
 export interface AnomalyBand {
   startLabel: string;
   endLabel: string;

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   applyGoalMode,
   applyOptimizationPlan,
+  autoExecuteSafeDecisions,
   buildContextualPrompt,
   buildDvrChartSeries,
   cleanSelectedStorage,
@@ -23,15 +24,18 @@ import {
   deriveDvrIncidentWindows,
   evaluateProcessRisk,
   filterSnapshotsByMarker,
+  ingestLiveTelemetry,
   optimizeAllBottlenecks,
   optimizeProcessById,
   organizeDesktopWorkspace,
+  simulateAutomationRule,
   tickLiveTelemetry,
   toggleStartupApp,
   triggerAutomationRule,
   updateProcessChildNode,
 } from './cortex-engine';
 import { serializePersistedState, useCortexStore } from '../stores/cortexStore';
+import { mapGatewaySnapshot } from './telemetry-bridge';
 import {
   recordCopilotUnavailable,
   recordHttpRequest,
@@ -461,4 +465,84 @@ test('metrics registry renders Prometheus counters, histogram buckets and degrad
 
   resetMetrics();
   assert.doesNotMatch(renderMetrics(), /cortexos_copilot_unavailable_total\{/);
+});
+
+test('mapGatewaySnapshot maps snake_case gateway metrics and clamps invalid values', () => {
+  const snapshot = mapGatewaySnapshot({
+    cpu_usage_pct: 143,
+    ram_total_gb: 32,
+    ram_used_gb: 40,
+    gpu_usage_pct: 61.4,
+    disk_total_gb: 1000,
+    disk_used_gb: 420,
+    net_down_mbps: 84,
+    bogus: 'nope',
+    processes: [
+      { name: 'chrome.exe', ram_mb: 2048, cpu_pct: 12.5 },
+      { name: 'bad.exe', ram_mb: 'x' },
+    ],
+  });
+  assert.equal(snapshot.metrics.cpuPct, 100);
+  assert.equal(snapshot.metrics.ramUsedGb, 32);
+  assert.equal(snapshot.metrics.gpuPct, 61);
+  assert.equal(snapshot.metrics.networkDownMbps, 84);
+  assert.equal(snapshot.processes.length, 1);
+  assert.equal(snapshot.processes[0].ramGb, 2);
+  assert.equal(snapshot.processes[0].cpuPct, 12.5);
+  assert.deepEqual(mapGatewaySnapshot(null).metrics, {});
+});
+
+test('ingestLiveTelemetry applies real values without random walk and updates matching processes', () => {
+  const state = createInitialCortexState();
+  const next = ingestLiveTelemetry(
+    state,
+    { cpuPct: 87, ramUsedGb: 21.5, gpuPct: 44 },
+    [{ name: 'chrome.exe', cpuPct: 33, ramGb: 3.2 }],
+  );
+  assert.equal(next.metrics.cpuPct, 87);
+  assert.equal(next.metrics.ramUsedGb, 21.5);
+  assert.equal(next.metrics.gpuPct, 44);
+  const chrome = next.processes.find((p) => p.executable.toLowerCase() === 'chrome.exe')!;
+  assert.equal(chrome.cpuPct, 33);
+  assert.equal(chrome.ramGb, 3.2);
+  const last = next.timeSeries['1m'][next.timeSeries['1m'].length - 1];
+  assert.equal(last.cpu, 87);
+  assert.equal(last.label, 'Now');
+});
+
+test('simulateAutomationRule evaluates thresholds without mutating state', () => {
+  const state = createInitialCortexState();
+  const pass = simulateAutomationRule(state, 'rule-ram');
+  assert.ok(pass?.triggered);
+  assert.match(pass!.message, /Simulation passed/);
+
+  const strict = {
+    ...state,
+    automationRules: state.automationRules.map((r) =>
+      r.id === 'rule-ram' ? { ...r, thresholdValue: 99 } : r,
+    ),
+  };
+  const fail = simulateAutomationRule(strict, 'rule-ram');
+  assert.equal(fail?.triggered, false);
+  assert.match(fail!.message, /Simulation failed/);
+  assert.equal(simulateAutomationRule(state, 'missing-rule'), null);
+  assert.equal(state.automationRules[0].triggerCount, 4);
+});
+
+test('autoExecuteSafeDecisions applies only >=95% low-risk actions and logs them', () => {
+  const state = createInitialCortexState();
+  const disabled = autoExecuteSafeDecisions(state, false);
+  assert.equal(disabled.state, state);
+  assert.equal(disabled.applied.length, 0);
+
+  const enabled = autoExecuteSafeDecisions(state, true);
+  assert.equal(enabled.applied.length, 1);
+  assert.equal(enabled.applied[0].actionType, 'clean_candidate');
+  assert.ok(enabled.applied[0].confidencePct >= 95);
+  const pending = computeSystemDecisions(enabled.state).filter((d) => !d.applied);
+  assert.ok(pending.every((d) => d.confidencePct < 95));
+  assert.ok(enabled.state.activityLog[0].summary.includes('Auto-applied'));
+  assert.equal(enabled.state.activityLog[0].actor, 'Cortex AI');
+  const again = autoExecuteSafeDecisions(enabled.state, true);
+  assert.equal(again.applied.length, 0);
 });

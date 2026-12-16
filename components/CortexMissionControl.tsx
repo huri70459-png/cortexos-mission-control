@@ -32,6 +32,7 @@ import { FloatingHudOverlay } from '@/components/FloatingHudOverlay';
 import { LivePulseIndicator } from '@/components/ui/LivePulseIndicator';
 import { ToastContainer } from '@/components/ui/ToastContainer';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
+import { useRealTelemetry } from '@/hooks/useRealTelemetry';
 import { CommandCenterView } from '@/components/views/CommandCenterView';
 import { PerformanceView } from '@/components/views/PerformanceView';
 import { ProcessesView } from '@/components/views/ProcessesView';
@@ -69,7 +70,6 @@ export function CortexMissionControl() {
 
   const hydrateFromStorage = useCortexStore((s) => s.hydrateFromStorage);
   const toggleStreaming = useCortexStore((s) => s.toggleStreaming);
-  const tickTelemetry = useCortexStore((s) => s.tickTelemetry);
   const handleOptimizeAll = useCortexStore((s) => s.optimizeAll);
   const handleOptimizeProcess = useCortexStore((s) => s.optimizeProcess);
   const handleChangeGoal = useCortexStore((s) => s.applyGoal);
@@ -94,6 +94,7 @@ export function CortexMissionControl() {
   const [railCollapsed, setRailCollapsed] = useState(false);
 
   useKeyboardShortcuts();
+  useRealTelemetry();
 
   // Escape closes every transient overlay (HUD, mobile nav, drawers).
   useEffect(() => {
@@ -131,15 +132,6 @@ export function CortexMissionControl() {
       // Ignore quota errors
     }
   }, [state, hydrated]);
-
-  // Live telemetry tick
-  useEffect(() => {
-    if (!streaming) return;
-    const timer = window.setInterval(() => {
-      tickTelemetry();
-    }, 1800);
-    return () => window.clearInterval(timer);
-  }, [streaming, tickTelemetry]);
 
   const activeNavItem = NAV_ITEMS.find((n) => n.id === activeSection) ?? NAV_ITEMS[0];
   const health = computeHealthBreakdown(state);
@@ -448,6 +440,7 @@ export function CortexMissionControl() {
 
         {/* Active View Viewport */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto">
+          <ToastContainer />
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
               key={activeSection}
@@ -538,8 +531,6 @@ export function CortexMissionControl() {
         )}
       </AnimatePresence>
 
-      {/* Transient action toasts with Undo */}
-      <ToastContainer />
     </div>
   );
 }

@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { CheckCircle2, Gauge, Play, Plus, ShieldCheck, Workflow } from 'lucide-react';
+import { CheckCircle2, FlaskConical, Gauge, Play, Plus, ShieldCheck, Workflow } from 'lucide-react';
 import type {
   AutomationRule,
   CortexState,
@@ -11,6 +11,7 @@ import {
   computeBootTimeSummary,
   computeSystemDecisions,
 } from '@/lib/cortex-engine';
+import { useCortexStore } from '@/stores/cortexStore';
 
 interface StartupRulesViewProps {
   state: CortexState;
@@ -37,6 +38,12 @@ export function StartupRulesView({
 
   const boot = computeBootTimeSummary(state);
   const decisions = computeSystemDecisions(state);
+  const ruleSimulation = useCortexStore((s) => s.ruleSimulation);
+  const simulateRule = useCortexStore((s) => s.simulateRule);
+  const autoExecuteSafeActions = useCortexStore((s) => s.autoExecuteSafeActions);
+  const toggleAutoExecuteSafeActions = useCortexStore(
+    (s) => s.toggleAutoExecuteSafeActions,
+  );
 
   const handleCreateRule = (e: React.FormEvent) => {
     e.preventDefault();
@@ -101,9 +108,32 @@ export function StartupRulesView({
               </p>
             </div>
           </div>
-          <span className="font-mono tabular-nums text-xs text-slate-400">
-            {decisions.filter((d) => !d.applied).length} pending decisions
-          </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoExecuteSafeActions}
+              aria-label="Auto-execute safe actions"
+              onClick={toggleAutoExecuteSafeActions}
+              className="inline-flex items-center gap-2 text-xs text-slate-300"
+            >
+              <span
+                className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
+                  autoExecuteSafeActions ? 'bg-ok/70' : 'bg-white/15'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 rounded-full bg-white transition-transform ${
+                    autoExecuteSafeActions ? 'translate-x-4' : 'translate-x-0.5'
+                  }`}
+                />
+              </span>
+              Auto-execute ≥95% safe actions
+            </button>
+            <span className="font-mono tabular-nums text-xs text-slate-400">
+              {decisions.filter((d) => !d.applied).length} pending decisions
+            </span>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
@@ -277,6 +307,15 @@ export function StartupRulesView({
                   <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
+                      onClick={() => simulateRule(rule.id)}
+                      aria-label={`Simulate rule ${rule.name}`}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-accent hover:bg-accent/10 rounded-md transition-colors whitespace-nowrap"
+                    >
+                      <FlaskConical className="w-3 h-3" aria-hidden="true" />
+                      Simulate
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => onTriggerRule(rule.id)}
                       aria-label={`Run rule ${rule.name}`}
                       className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-white bg-white/[0.06] hover:bg-white/[0.12] rounded-md transition-colors whitespace-nowrap"
@@ -304,6 +343,18 @@ export function StartupRulesView({
                   Executed {rule.triggerCount} times
                   {rule.lastTriggered ? ` · Last: ${rule.lastTriggered}` : ''}
                 </div>
+                {ruleSimulation?.ruleId === rule.id && (
+                  <div
+                    role="status"
+                    className={`text-xs rounded-lg px-3 py-2 border ${
+                      ruleSimulation.triggered
+                        ? 'bg-ok/10 border-ok/30 text-ok'
+                        : 'bg-warn/10 border-warn/30 text-warn'
+                    }`}
+                  >
+                    {ruleSimulation.message}
+                  </div>
+                )}
               </div>
             ))}
           </div>

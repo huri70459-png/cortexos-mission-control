@@ -6,21 +6,28 @@ import type {
   CortexState,
   GoalMode,
   NavSection,
+  RuleSimulationResult,
   SystemDecisionItem,
+  SystemMetrics,
+  TelemetrySource,
   TimelineMarkerCategory,
   Toast,
   ToastType,
 } from '@/lib/cortex-types';
+import type { GatewayProcessUpdate } from '@/lib/telemetry-bridge';
 import {
   applyGoalMode,
+  autoExecuteSafeDecisions,
   buildContextualPrompt,
   applyOptimizationPlan as applyOptimizationPlanToState,
   cleanSelectedStorage,
   createInitialCortexState,
   filterSnapshotsByMarker,
+  ingestLiveTelemetry,
   optimizeAllBottlenecks,
   optimizeProcessById,
   organizeDesktopWorkspace,
+  simulateAutomationRule,
   tickLiveTelemetry,
   toggleStartupApp,
   triggerAutomationRule,
@@ -57,6 +64,9 @@ export interface CortexStoreState {
   toasts: Toast[];
   pendingCopilotContext: CopilotContext | null;
   copilotFocusNonce: number;
+  telemetrySource: TelemetrySource;
+  autoExecuteSafeActions: boolean;
+  ruleSimulation: RuleSimulationResult | null;
 
   // Lifecycle & Engine Actions
   setActiveSection: (section: NavSection) => void;
@@ -69,6 +79,13 @@ export interface CortexStoreState {
   hydrateFromStorage: (rawJson: string | null) => void;
   toggleStreaming: () => void;
   tickTelemetry: () => void;
+  ingestGatewayMetrics: (
+    metrics: Partial<SystemMetrics>,
+    processes?: GatewayProcessUpdate[],
+  ) => void;
+  toggleAutoExecuteSafeActions: () => void;
+  simulateRule: (ruleId: string) => void;
+  clearRuleSimulation: () => void;
   applyPlan: () => void;
   undoLastChange: () => void;
   optimizeAll: () => void;
@@ -208,6 +225,9 @@ export const useCortexStore = create<CortexStoreState>((set) => ({
   toasts: [],
   pendingCopilotContext: null,
   copilotFocusNonce: 0,
+  telemetrySource: 'simulated',
+  autoExecuteSafeActions: false,
+  ruleSimulation: null,
 
   setActiveSection: (section) => set({ activeSection: section }),
 
@@ -263,11 +283,71 @@ export const useCortexStore = create<CortexStoreState>((set) => ({
   tickTelemetry: () =>
     set((state) => {
       const nextSeed = state.tickSeed + 1;
+      const simulated = tickLiveTelemetry(state.cortex, nextSeed);
+      const { state: cortex } = autoExecuteSafeDecisions(
+        simulated,
+        state.autoExecuteSafeActions,
+      );
       return {
         tickSeed: nextSeed,
-        cortex: tickLiveTelemetry(state.cortex, nextSeed),
+        telemetrySource: 'simulated',
+        cortex,
       };
     }),
+
+  ingestGatewayMetrics: (metrics, processes = []) =>
+    set((state) => {
+      if (Object.keys(metrics).length === 0 && processes.length === 0) {
+        const nextSeed = state.tickSeed + 1;
+        const simulated = tickLiveTelemetry(state.cortex, nextSeed);
+        const { state: cortex } = autoExecuteSafeDecisions(
+          simulated,
+          state.autoExecuteSafeActions,
+        );
+        return { tickSeed: nextSeed, telemetrySource: 'simulated', cortex };
+      }
+      const live = ingestLiveTelemetry(state.cortex, metrics, processes);
+      const { state: cortex } = autoExecuteSafeDecisions(
+        live,
+        state.autoExecuteSafeActions,
+      );
+      return {
+        telemetrySource: 'gateway',
+        cortex,
+      };
+    }),
+
+  toggleAutoExecuteSafeActions: () =>
+    set((state) => {
+      const enabled = !state.autoExecuteSafeActions;
+      const { state: cortex, applied } = autoExecuteSafeDecisions(state.cortex, enabled);
+      return {
+        autoExecuteSafeActions: enabled,
+        cortex,
+        history:
+          applied.length > 0
+            ? recordHistory(state, 'Auto-execute safe actions', cortex)
+            : state.history,
+        toasts: withToast(
+          state.toasts,
+          enabled
+            ? applied.length > 0
+              ? `Auto-execute on — applied ${applied.length} safe action${applied.length === 1 ? '' : 's'}`
+              : 'Auto-execute on for 95%+ confidence safe actions'
+            : 'Auto-execute off',
+          'info',
+        ),
+      };
+    }),
+
+  simulateRule: (ruleId) =>
+    set((state) => {
+      const result = simulateAutomationRule(state.cortex, ruleId);
+      if (!result) return state;
+      return { ruleSimulation: result };
+    }),
+
+  clearRuleSimulation: () => set({ ruleSimulation: null }),
 
   applyPlan: () =>
     set((state) => {
@@ -550,6 +630,7 @@ export const useCortexStore = create<CortexStoreState>((set) => ({
       dvrMarkerFilter: 'all',
       toasts: [],
       pendingCopilotContext: null,
+      ruleSimulation: null,
     }),
 
   setDvrFrame: (index) =>

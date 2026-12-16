@@ -114,13 +114,14 @@ function ToastItem({ toast }: { toast: Toast }) {
 
 export function ToastContainer() {
   const toasts = useCortexStore((s) => s.toasts);
+  if (toasts.length === 0) return null;
 
   return (
     <div
       role="region"
       aria-live="polite"
       aria-label="Action notifications"
-      className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-6 sm:bottom-6 z-[70] flex flex-col items-stretch sm:items-end gap-2 pointer-events-none"
+      className="relative z-[70] mb-4 flex flex-col items-stretch sm:items-end gap-2 pointer-events-none"
     >
       <AnimatePresence initial={false}>
         {toasts.map((toast) => (

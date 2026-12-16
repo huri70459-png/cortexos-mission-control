@@ -13,6 +13,7 @@ import type {
   ProcessRiskEvaluation,
   ProcessRiskTier,
   RootCauseInsightReport,
+  RuleSimulationResult,
   SystemDecisionItem,
   SystemMetrics,
   TelemetryPoint,
@@ -2459,3 +2460,129 @@ export function buildContextualPrompt(
 }
 
 
+
+export function ingestLiveTelemetry(
+  state: CortexState,
+  patch: Partial<SystemMetrics>,
+  processUpdates: Array<{ name?: string; executable?: string; ramGb?: number; cpuPct?: number }> = [],
+): CortexState {
+  const merged: SystemMetrics = { ...state.metrics };
+  for (const [key, value] of Object.entries(patch) as Array<[keyof SystemMetrics, number | undefined]>) {
+    if (typeof value === 'number' && Number.isFinite(value)) merged[key] = value;
+  }
+
+  merged.cpuPct = Math.round(clamp(merged.cpuPct, 0, 100));
+  merged.gpuPct = Math.round(clamp(merged.gpuPct, 0, 100));
+  if (merged.ramTotalGb > 0) merged.ramUsedGb = round1(clamp(merged.ramUsedGb, 0, merged.ramTotalGb));
+  if (merged.diskTotalGb > 0) merged.diskUsedGb = round1(clamp(merged.diskUsedGb, 0, merged.diskTotalGb));
+
+  let nextProcesses = state.processes;
+  if (processUpdates.length > 0) {
+    nextProcesses = state.processes.map((proc) => {
+      const match = processUpdates.find((update) => {
+        const keys = [update.executable, update.name].filter((v): v is string => Boolean(v));
+        return keys.some(
+          (key) =>
+            key.toLowerCase() === proc.executable.toLowerCase() ||
+            key.toLowerCase() === proc.name.toLowerCase(),
+        );
+      });
+      if (!match) return proc;
+      return {
+        ...proc,
+        ramGb: match.ramGb !== undefined ? round1(clamp(match.ramGb, 0.1, 32)) : proc.ramGb,
+        cpuPct: match.cpuPct !== undefined ? Math.round(clamp(match.cpuPct, 0, 100)) : proc.cpuPct,
+      };
+    });
+  }
+
+  const ramPct = computeRamPct(merged);
+  const diskPct = computeDiskPct(merged);
+  const nextPoint: TelemetryPoint = {
+    label: 'Now',
+    cpu: merged.cpuPct,
+    ram: ramPct,
+    gpu: merged.gpuPct,
+    disk: diskPct,
+    networkMbps: merged.networkDownMbps,
+  };
+  const updated1m = [...state.timeSeries['1m'].slice(1), nextPoint].map((pt, idx, arr) => ({
+    ...pt,
+    label: idx === arr.length - 1 ? 'Now' : `-${(arr.length - 1 - idx) * 5}s`,
+  }));
+
+  return {
+    ...state,
+    metrics: merged,
+    processes: nextProcesses,
+    timeSeries: {
+      ...state.timeSeries,
+      '1m': updated1m,
+    },
+  };
+}
+
+export function simulateAutomationRule(
+  state: CortexState,
+  ruleId: string,
+): RuleSimulationResult | null {
+  const rule = state.automationRules.find((r) => r.id === ruleId);
+  if (!rule) return null;
+
+  const spikeValue = 96;
+  const triggered = spikeValue >= rule.thresholdValue;
+  const unit = rule.triggerMetric === 'leak' ? 'GB heap' : '%';
+  const message = triggered
+    ? `Simulation passed: ${rule.name} would trigger (${spikeValue}${unit} ≥ ${rule.thresholdValue}${unit}). Action: ${rule.actionText}`
+    : `Simulation failed: condition not met even with a ${spikeValue}${unit} ${rule.triggerMetric} spike. Check threshold (${rule.thresholdValue}${unit}).`;
+
+  return { ruleId: rule.id, triggered, message };
+}
+
+export function autoExecuteSafeDecisions(
+  state: CortexState,
+  enabled: boolean,
+  minConfidencePct = 95,
+): { state: CortexState; applied: SystemDecisionItem[] } {
+  if (!enabled) return { state, applied: [] };
+
+  const safeTypes: SystemDecisionItem['actionType'][] = ['clean_candidate', 'disable_startup'];
+  const candidates = computeSystemDecisions(state).filter(
+    (decision) =>
+      !decision.applied &&
+      decision.confidencePct >= minConfidencePct &&
+      safeTypes.includes(decision.actionType),
+  );
+  if (candidates.length === 0) return { state, applied: [] };
+
+  let nextState = state;
+  const applied: SystemDecisionItem[] = [];
+  const logEntries: CortexState['activityLog'] = [];
+
+  for (const decision of candidates) {
+    const previous = nextState;
+    if (decision.actionType === 'clean_candidate') {
+      nextState = cleanSelectedStorage(nextState, [decision.targetId]);
+    } else if (decision.actionType === 'disable_startup') {
+      nextState = toggleStartupApp(nextState, decision.targetId);
+    }
+    if (nextState === previous) continue;
+    applied.push(decision);
+    logEntries.push({
+      id: nextUid('act-auto'),
+      timestamp: new Date().toLocaleTimeString([], { hour12: false }),
+      actor: 'Cortex AI',
+      summary: `Auto-applied (${decision.confidencePct}% confidence): ${decision.question}`,
+      outcome: decision.expectedGain,
+    });
+  }
+
+  if (applied.length === 0) return { state, applied };
+  return {
+    state: {
+      ...nextState,
+      activityLog: [...logEntries, ...nextState.activityLog].slice(0, 12),
+    },
+    applied,
+  };
+}
