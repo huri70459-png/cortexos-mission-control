@@ -7,7 +7,8 @@ export type NavSection =
   | 'desktop-ai'
   | 'startup-rules'
   | 'copilot'
-  | 'alerts-reports';
+  | 'alerts-reports'
+  | 'docs';
 
 export type TimeRange = '1m' | '15m' | '1h' | '24h' | '7d';
 

@@ -2,11 +2,27 @@
 
 A local-first desktop observability and optimization dashboard built with Next.js 15, React 19, Tailwind CSS v4, Zustand and Framer Motion. It provides real-time telemetry, process risk analysis, digital-twin DVR playback, automation rules and an AI Copilot.
 
+## Documentation
+
+Full docs live in [`docs/`](docs/):
+
+| Page | What it covers |
+|---|---|
+| [Setup guide](docs/setup.md) | Install, configuration, first success in 5 minutes, production build |
+| [How it works](docs/how-it-works.md) | The full data flow: gateway → bridge → store → engine → UI |
+| [Features](docs/features.md) | What every view and cross-cutting feature does |
+| [Specs](docs/specs.md) | Gateway payload contract, API routes, core types, Prometheus metrics |
+| [Troubleshooting](docs/troubleshooting.md) | Symptom → cause → fix for the common problems |
+| [Changelog](CHANGELOG.md) | User-facing changes per release |
+
 ## Features
+
+### Smart Scan landing view
+A single health gauge and three one-click actions (Free Memory, Speed Up Boot, Investigate Leaks) instead of a dense dashboard; "All Systems Go" when nothing is pending.
 
 ### Contextual AI Copilot
 - Click a process, incident or optimization plan item to pre-fill Copilot with a scoped diagnostic prompt.
-- `/api/copilot` uses Google GenAI with JSON schema enforcement and falls back to local analysis when `GEMINI_API_KEY` is not set.
+- `/api/copilot` uses Google GenAI with JSON schema enforcement and returns a clear error when `GEMINI_API_KEY` is not set.
 - Telemetry and degraded responses are instrumented and exposed as Prometheus metrics at `/api/metrics`.
 
 ### Digital Twin & DVR Playback
@@ -21,7 +37,7 @@ A local-first desktop observability and optimization dashboard built with Next.j
 ### Automation & Simulation
 - Rule Simulator tests an automation rule against a simulated 96% metric spike without mutating state.
 - Confidence-based auto-execution (opt-in in Startup & Rules) applies safe cleanup/startup actions at 95%+ confidence and logs them to Activity.
-- Undo/redo history tracks optimizations, cleanups and rule executions with toast notifications.
+- Undo/redo history tracks optimizations, cleanups and rule executions with toast notifications; a pre-execution review modal shows every action and its projected health gain before applying.
 
 ### UI & Accessibility
 - Framer Motion micro-interactions for optimized states and button feedback, disabled under `prefers-reduced-motion`.
@@ -93,6 +109,14 @@ Prometheus tooling (optional):
 promtool check config monitoring/prometheus.yml
 promtool check rules monitoring/alerts.yml
 ```
+
+## Troubleshooting
+
+Start with [docs/troubleshooting.md](docs/troubleshooting.md). Quick checks:
+
+- **Data never changes** — the gateway is down; `curl -s http://localhost:3000/api/telemetry` tells you why.
+- **Copilot errors** — `GEMINI_API_KEY` missing or quota exhausted; see `/api/metrics` for `cortexos_copilot_unavailable_total`.
+- **Build fails after pulling** — run `bun run clean && bun run build`.
 
 ## Architecture Highlights
 

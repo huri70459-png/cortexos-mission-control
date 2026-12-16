@@ -6,6 +6,7 @@ import {
   Activity,
   Bell,
   Bot,
+  BookOpen,
   Cpu,
   FolderKanban,
   HardDrive,
@@ -44,6 +45,7 @@ import { DesktopAiView } from '@/components/views/DesktopAiView';
 import { StartupRulesView } from '@/components/views/StartupRulesView';
 import { CopilotView } from '@/components/views/CopilotView';
 import { AlertsReportsView } from '@/components/views/AlertsReportsView';
+import { DocsView } from '@/components/views/DocsView';
 import { ReviewModal } from '@/components/ui/ReviewModal';
 
 const STORAGE_KEY = 'cortexos_mission_control_state_v4';
@@ -62,6 +64,7 @@ const NAV_ITEMS: Array<{
   { id: 'startup-rules', label: 'Startup & Rules', icon: Sliders },
   { id: 'copilot', label: 'AI Copilot', icon: Bot },
   { id: 'alerts-reports', label: 'Alerts & Reports', icon: Bell },
+  { id: 'docs', label: 'Docs', icon: BookOpen },
 ];
 
 export function CortexMissionControl() {
@@ -529,6 +532,8 @@ export function CortexMissionControl() {
                   onResolveIncident={handleResolveIncident}
                 />
               )}
+
+              {activeSection === 'docs' && <DocsView />}
             </motion.div>
           </AnimatePresence>
         </main>
