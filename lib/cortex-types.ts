@@ -1,4 +1,5 @@
 export type NavSection =
+  | 'smart-scan'
   | 'command-center'
   | 'performance'
   | 'processes'

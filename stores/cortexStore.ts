@@ -233,7 +233,7 @@ export const useCortexStore = create<CortexStoreState>((set) => ({
     disk: false,
   },
 
-  activeSection: 'command-center',
+  activeSection: 'smart-scan',
   toasts: [],
   pendingCopilotContext: null,
   copilotFocusNonce: 0,

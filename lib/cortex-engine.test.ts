@@ -17,6 +17,7 @@ import {
   computeRamForecast,
   computeReclaimableStorageGb,
   computeRootCauseInsightReport,
+  computeSmartScanSummary,
   computeSystemDecisions,
   computeWhatChangedSummary,
   createInitialCortexState,
@@ -641,4 +642,28 @@ test('mapGatewaySnapshot parses per-process network connections and mergeNetwork
   const untouched = merged.processes.find((p) => p.id !== 'chrome')!;
   assert.equal(untouched.networkEndpoints.length, 0);
   assert.equal(mergeNetworkEndpoints(state, []).processes, state.processes);
+});
+
+test('computeSmartScanSummary counts reclaimable RAM, boot delay and leaks, then clears after fixes', () => {
+  const initial = createInitialCortexState();
+  const before = computeSmartScanSummary(initial);
+  assert.equal(before.issueCount, 3);
+  assert.equal(before.isHealthy, false);
+  assert.equal(before.reclaimableRamGb, 3.5);
+  assert.equal(before.leakCount, 1);
+  assert.ok(before.bootDelaySec > 0);
+
+  const afterMem = computeSmartScanSummary(optimizeAllBottlenecks(initial));
+  assert.equal(afterMem.reclaimableRamGb, 0);
+  assert.equal(afterMem.leakCount, 0);
+  assert.equal(afterMem.issueCount, 1);
+
+  let fixed = optimizeAllBottlenecks(initial);
+  for (const app of fixed.startupApps.filter((a) => a.enabled)) {
+    fixed = toggleStartupApp(fixed, app.id);
+  }
+  const done = computeSmartScanSummary(fixed);
+  assert.equal(done.bootDelaySec, 0);
+  assert.equal(done.issueCount, 0);
+  assert.equal(done.isHealthy, computeHealthBreakdown(fixed).score >= 85);
 });

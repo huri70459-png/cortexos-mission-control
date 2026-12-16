@@ -1773,6 +1773,37 @@ export function optimizeProcessById(
   };
 }
 
+export function computeSmartScanSummary(state: CortexState): {
+  healthScore: number;
+  reclaimableRamGb: number;
+  bootDelaySec: number;
+  leakCount: number;
+  issueCount: number;
+  isHealthy: boolean;
+} {
+  const healthScore = computeHealthBreakdown(state).score;
+  const reclaimableRamGb = state.processes
+    .filter((p) => !p.optimized && (p.impact === 'High' || p.isLeakSuspected))
+    .reduce((sum, p) => sum + p.estimatedSavingsGb, 0);
+  const bootDelaySec = state.startupApps
+    .filter((app) => app.enabled && app.impact === 'High')
+    .reduce((sum, app) => sum + app.bootDelaySec, 0);
+  const leakCount = state.processes.filter((p) => p.isLeakSuspected && !p.optimized).length;
+
+  const issueCount =
+    (reclaimableRamGb >= 0.1 ? 1 : 0) + (bootDelaySec >= 1 ? 1 : 0) + (leakCount > 0 ? 1 : 0);
+  const isHealthy = healthScore >= 85 && issueCount === 0;
+
+  return {
+    healthScore,
+    reclaimableRamGb,
+    bootDelaySec,
+    leakCount,
+    issueCount,
+    isHealthy,
+  };
+}
+
 export function optimizeAllBottlenecks(state: CortexState): CortexState {
   let nextState = state;
   let optimizedCount = 0;

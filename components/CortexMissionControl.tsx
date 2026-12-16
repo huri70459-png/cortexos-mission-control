@@ -17,6 +17,7 @@ import {
   Play,
   RotateCcw,
   Sliders,
+  Sparkles,
   X,
   Zap,
 } from 'lucide-react';
@@ -34,6 +35,7 @@ import { ToastContainer } from '@/components/ui/ToastContainer';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { useRealTelemetry } from '@/hooks/useRealTelemetry';
 import { useContextAwareness } from '@/hooks/useContextAwareness';
+import { SmartScanView } from '@/components/views/SmartScanView';
 import { CommandCenterView } from '@/components/views/CommandCenterView';
 import { PerformanceView } from '@/components/views/PerformanceView';
 import { ProcessesView } from '@/components/views/ProcessesView';
@@ -51,6 +53,7 @@ const NAV_ITEMS: Array<{
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
+  { id: 'smart-scan', label: 'Smart Scan', icon: Sparkles },
   { id: 'command-center', label: 'Command Center', icon: Home },
   { id: 'performance', label: 'Timeline DVR', icon: Activity },
   { id: 'processes', label: 'Processes', icon: Cpu },
@@ -456,6 +459,10 @@ export function CortexMissionControl() {
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
             >
+              {activeSection === 'smart-scan' && (
+                <SmartScanView state={state} onNavigate={handleNavigate} />
+              )}
+
               {activeSection === 'command-center' && (
                 <CommandCenterView
                   state={state}
