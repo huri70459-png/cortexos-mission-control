@@ -1,0 +1,55 @@
+# Service level objectives for CortexOS Mission Control.
+# Metrics are emitted by app/api/copilot/route.ts and exposed at GET /api/metrics.
+service: cortexos-mission-control
+owner: platform-sre
+window: 28d
+
+slis:
+  - name: copilot_availability
+    description: Share of POST /api/copilot responses that are not server errors (5xx).
+    metric: cortexos_http_requests_total
+    selector: route="/api/copilot",method="POST"
+    good: status!~"5.."
+    total: all statuses
+
+  - name: copilot_latency
+    description: Share of POST /api/copilot requests served within 5 seconds.
+    metric: cortexos_http_request_duration_seconds_bucket
+    selector: route="/api/copilot",method="POST"
+    threshold_seconds: 5
+
+slos:
+  - name: copilot_availability
+    sli: copilot_availability
+    target: 0.995
+    window: 28d
+    error_budget: 0.005 # 36m of failure over 28d
+    alerting:
+      fast_burn:
+        burn_rate: 14.4
+        short_window: 5m
+        long_window: 1h
+        severity: critical
+        alert: CortexCopilotAvailabilityFastBurn
+      slow_burn:
+        burn_rate: 6
+        short_window: 30m
+        long_window: 6h
+        severity: warning
+        alert: CortexCopilotAvailabilitySlowBurn
+
+  - name: copilot_latency
+    sli: copilot_latency
+    target: 0.95
+    window: 28d
+    error_budget: 0.05
+    alerting:
+      p95_threshold_seconds: 5
+      window: 5m
+      for: 10m
+      severity: warning
+      alert: CortexCopilotLatencyHigh
+
+paging_policy:
+  critical: page on-call immediately (FastBurn)
+  warning: route to on-call chat during business hours (SlowBurn, LatencyHigh, Unavailable)

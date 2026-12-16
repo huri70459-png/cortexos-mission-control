@@ -1,8 +1,9 @@
 'use client';
 
 import { useState } from 'react';
-import { AlertTriangle, CheckCircle2, Search, ShieldCheck, Zap } from 'lucide-react';
+import { AlertTriangle, Bot, CheckCircle2, Search, ShieldCheck, Zap } from 'lucide-react';
 import type { CortexState } from '@/lib/cortex-types';
+import { useCortexStore } from '@/stores/cortexStore';
 import { evaluateProcessRisk } from '@/lib/cortex-engine';
 import { MiniSparkline } from '@/components/TelemetryChart';
 import { ProcessDependencyGraph } from '@/components/ProcessDependencyGraph';
@@ -27,6 +28,7 @@ export function ProcessesView({
   const [filter, setFilter] = useState<FilterMode>('all');
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string>(state.processes[0]?.id ?? 'chrome');
+  const openCopilotContext = useCortexStore((s) => s.openCopilotContext);
 
   const filtered = state.processes.filter((proc) => {
     const matchesQuery =
@@ -175,7 +177,7 @@ export function ProcessesView({
                         </p>
                       </button>
 
-                      <div className="flex items-center gap-4 shrink-0">
+                      <div className="flex items-center gap-3 sm:gap-4 shrink-0 flex-wrap">
                         <div className="text-right font-mono tabular-nums">
                           <div className="text-sm font-semibold text-white">
                             {proc.ramGb} GB
@@ -184,6 +186,17 @@ export function ProcessesView({
                             {proc.cpuPct}% CPU · {risk.energy} Energy
                           </div>
                         </div>
+
+                        <button
+                          type="button"
+                          onClick={() => openCopilotContext('process', proc.id)}
+                          aria-label={`Ask Copilot about ${proc.name}`}
+                          title="Ask Cortex Copilot about this process"
+                          className="inline-flex items-center justify-center gap-1 min-w-11 min-h-11 sm:min-w-0 sm:min-h-0 px-2.5 py-1.5 text-xs font-medium text-slate-200 bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                        >
+                          <Bot className="w-3.5 h-3.5 text-accent" aria-hidden="true" />
+                          <span className="hidden sm:inline">Ask Copilot</span>
+                        </button>
 
                         {proc.optimized ? (
                           <span className="inline-flex items-center gap-1 text-xs font-medium text-ok whitespace-nowrap">
@@ -287,15 +300,25 @@ export function ProcessesView({
                 </div>
               </div>
 
-              <button
-                type="button"
-                disabled={inspected.optimized}
-                onClick={() => onOptimizeProcess(inspected.id)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-accent-strong hover:bg-accent-hover disabled:opacity-45 rounded-lg transition-colors whitespace-nowrap shrink-0"
-              >
-                <Zap className="w-3.5 h-3.5" aria-hidden="true" />
-                {inspected.optimized ? 'Resolved' : 'Execute'}
-              </button>
+              <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => openCopilotContext('process', inspected.id)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  <Bot className="w-3.5 h-3.5 text-accent" aria-hidden="true" />
+                  Ask Copilot
+                </button>
+                <button
+                  type="button"
+                  disabled={inspected.optimized}
+                  onClick={() => onOptimizeProcess(inspected.id)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-accent-strong hover:bg-accent-hover disabled:opacity-45 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Zap className="w-3.5 h-3.5" aria-hidden="true" />
+                  {inspected.optimized ? 'Resolved' : 'Execute'}
+                </button>
+              </div>
             </div>
           </section>
         )}

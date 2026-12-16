@@ -1,5 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import { NextRequest, NextResponse } from 'next/server';
+import { recordCopilotUnavailable, recordHttpRequest } from '@/lib/metrics';
 
 const copilotSchema = {
   type: 'object',
@@ -72,9 +73,22 @@ const copilotSchema = {
 };
 
 export async function POST(req: NextRequest) {
+  const startedAt = performance.now();
+  let status = 500;
+  try {
+    const response = await handlePost(req);
+    status = response.status;
+    return response;
+  } finally {
+    recordHttpRequest('/api/copilot', 'POST', status, (performance.now() - startedAt) / 1000);
+  }
+}
+
+async function handlePost(req: NextRequest) {
   try {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
+      recordCopilotUnavailable('missing_api_key');
       return NextResponse.json(
         {
           error:
@@ -87,6 +101,7 @@ export async function POST(req: NextRequest) {
     const body = (await req.json()) as {
       question?: string;
       snapshot?: unknown;
+      context?: { kind?: unknown; targetId?: unknown; label?: unknown };
     };
 
     const question = typeof body?.question === 'string' ? body.question.trim() : '';
@@ -97,9 +112,35 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const contextKind =
+      typeof body?.context?.kind === 'string' &&
+      ['process', 'incident', 'plan-item'].includes(body.context.kind)
+        ? body.context.kind
+        : null;
+    const contextLabel =
+      typeof body?.context?.label === 'string' ? body.context.label.slice(0, 120) : '';
+    const contextTargetId =
+      typeof body?.context?.targetId === 'string' ? body.context.targetId.slice(0, 80) : '';
+    const focusLine =
+      contextKind && contextLabel
+        ? `Operator Focus: the operator selected ${contextKind} "${contextLabel}"${
+            contextTargetId ? ` (id: ${contextTargetId})` : ''
+          }. Prioritise this target in your analysis and suggestedActions when relevant.`
+        : '';
+
     const ai = new GoogleGenAI({
       apiKey,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      httpOptions: {
+        headers: { 'User-Agent': 'aistudio-build' },
+        timeout: 20000,
+        retryOptions: {
+          attempts: 2,
+          initialDelay: 0.5,
+          maxDelay: 2,
+          expBase: 2,
+          jitter: 0.3,
+        },
+      },
     });
 
     const systemInstruction = `You are CortexOS Copilot, a Tier-1 AI Desktop Operating Layer ("Jarvis for Windows").
@@ -114,7 +155,7 @@ Valid actionType values for suggestedActions are strictly:
 Provide 1 to 3 high-leverage suggestedActions directly relevant to the user's request.`;
 
     const promptInput = `Operator Request: ${question}
-
+${focusLine ? `\n${focusLine}\n` : ''}
 Live System Telemetry Snapshot (JSON):
 ${JSON.stringify(body.snapshot ?? {}, null, 2)}`;
 
@@ -132,6 +173,7 @@ ${JSON.stringify(body.snapshot ?? {}, null, 2)}`;
 
     const rawText = interaction.output_text?.trim();
     if (!rawText) {
+      recordCopilotUnavailable('empty_response');
       return NextResponse.json(
         { error: 'Copilot returned an empty response. Please retry.' },
         { status: 502 },
@@ -141,6 +183,7 @@ ${JSON.stringify(body.snapshot ?? {}, null, 2)}`;
     const parsed = JSON.parse(rawText);
     return NextResponse.json({ analysis: parsed });
   } catch (err) {
+    recordCopilotUnavailable('upstream_error');
     const message = err instanceof Error ? err.message : 'Unexpected Copilot service error.';
     return NextResponse.json({ error: message }, { status: 500 });
   }

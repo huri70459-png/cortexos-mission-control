@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
@@ -105,6 +105,12 @@ export function CommandCenterView({
 }: CommandCenterViewProps) {
   const setDvrFrame = useCortexStore((s) => s.setDvrFrame);
   const [rootCauseOpen, setRootCauseOpen] = useState(false);
+
+  useEffect(() => {
+    const closeDrawer = () => setRootCauseOpen(false);
+    window.addEventListener('cortex:close-modals', closeDrawer);
+    return () => window.removeEventListener('cortex:close-modals', closeDrawer);
+  }, []);
 
   const health = computeHealthBreakdown(state);
   const optimizationPlan = computeOptimizationPlan(state);

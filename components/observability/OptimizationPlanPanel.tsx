@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  Bot,
   Cpu,
   FolderKanban,
   HardDrive,
@@ -26,6 +27,7 @@ interface OptimizationPlanPanelProps {
 export function OptimizationPlanPanel({ plan }: OptimizationPlanPanelProps) {
   const applyPlan = useCortexStore((s) => s.applyPlan);
   const undoLastChange = useCortexStore((s) => s.undoLastChange);
+  const openCopilotContext = useCortexStore((s) => s.openCopilotContext);
   const lastChange = useCortexStore((s) => s.history[0]);
 
   const hasItems = plan.items.length > 0;
@@ -134,6 +136,15 @@ export function OptimizationPlanPanel({ plan }: OptimizationPlanPanelProps) {
                       +{item.healthGainPts} pts
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => openCopilotContext('plan-item', item.id)}
+                    aria-label={`Ask Copilot to explain: ${item.title}`}
+                    title="Ask Cortex Copilot why this is recommended"
+                    className="inline-flex items-center justify-center w-11 h-11 sm:w-8 sm:h-8 shrink-0 rounded-lg text-slate-300 hover:text-white hover:bg-white/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <Bot className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
                 </li>
               );
             })}

@@ -1,7 +1,7 @@
 'use client';
 
-import { useState } from 'react';
-import { AlertCircle, Bot, CheckCircle2, Loader2, Send, Zap } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { AlertCircle, Bot, CheckCircle2, Loader2, Send, X, Zap } from 'lucide-react';
 import type {
   CopilotActionSuggestion,
   CopilotAnalysisResponse,
@@ -13,6 +13,7 @@ import {
   computeRamForecast,
   computeRamPct,
 } from '@/lib/cortex-engine';
+import { useCortexStore } from '@/stores/cortexStore';
 
 interface CopilotViewProps {
   state: CortexState;
@@ -38,13 +39,35 @@ export function CopilotView({ state, onExecuteSuggestion }: CopilotViewProps) {
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [turns, setTurns] = useState<ChatTurn[]>([]);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const pendingContext = useCortexStore((s) => s.pendingCopilotContext);
+  const clearCopilotContext = useCortexStore((s) => s.clearCopilotContext);
+  const copilotFocusNonce = useCortexStore((s) => s.copilotFocusNonce);
+
+  // Pre-fill the prompt when a process, incident, or plan item was selected elsewhere.
+  useEffect(() => {
+    if (pendingContext) setInput(pendingContext.prompt);
+  }, [pendingContext]);
+
+  // Focus the input on Ctrl/Cmd+K or after opening a contextual prompt.
+  useEffect(() => {
+    if (copilotFocusNonce === 0) return;
+    const el = inputRef.current;
+    if (!el) return;
+    el.focus();
+    const end = el.value.length;
+    el.setSelectionRange(end, end);
+  }, [copilotFocusNonce]);
 
   const submitQuestion = async (questionText: string) => {
     const trimmed = questionText.trim();
     if (!trimmed || loading) return;
 
     const turnId = `turn-${Date.now()}`;
+    const context = pendingContext;
     setInput('');
+    clearCopilotContext();
     setLoading(true);
 
     const health = computeHealthBreakdown(state);
@@ -90,7 +113,13 @@ export function CopilotView({ state, onExecuteSuggestion }: CopilotViewProps) {
       const res = await fetch('/api/copilot', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question: trimmed, snapshot }),
+        body: JSON.stringify({
+          question: trimmed,
+          snapshot,
+          context: context
+            ? { kind: context.kind, targetId: context.targetId, label: context.label }
+            : undefined,
+        }),
       });
 
       const data = (await res.json()) as {
@@ -166,6 +195,30 @@ export function CopilotView({ state, onExecuteSuggestion }: CopilotViewProps) {
           </div>
         </div>
 
+        {pendingContext && (
+          <div className="mb-3 flex items-start gap-2 rounded-xl border border-accent/30 bg-accent-strong/10 px-3 py-2">
+            <div className="min-w-0 flex-1">
+              <div className="text-[11px] font-medium uppercase tracking-wider text-accent">
+                Context attached · {pendingContext.kind.replace('-', ' ')}
+              </div>
+              <div className="text-sm font-medium text-white truncate">
+                {pendingContext.label}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (input === pendingContext.prompt) setInput('');
+                clearCopilotContext();
+              }}
+              aria-label="Remove attached context"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -174,6 +227,7 @@ export function CopilotView({ state, onExecuteSuggestion }: CopilotViewProps) {
           className="flex flex-col sm:flex-row gap-2.5"
         >
           <input
+            ref={inputRef}
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}

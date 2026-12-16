@@ -29,6 +29,9 @@ import {
 } from '@/lib/cortex-engine';
 import { serializePersistedState, useCortexStore } from '@/stores/cortexStore';
 import { FloatingHudOverlay } from '@/components/FloatingHudOverlay';
+import { LivePulseIndicator } from '@/components/ui/LivePulseIndicator';
+import { ToastContainer } from '@/components/ui/ToastContainer';
+import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { CommandCenterView } from '@/components/views/CommandCenterView';
 import { PerformanceView } from '@/components/views/PerformanceView';
 import { ProcessesView } from '@/components/views/ProcessesView';
@@ -82,11 +85,25 @@ export function CortexMissionControl() {
   const handleApplyDecision = useCortexStore((s) => s.applyDecision);
   const handleResolveIncident = useCortexStore((s) => s.resolveIncident);
   const resetBaseline = useCortexStore((s) => s.resetBaseline);
+  const activeSection = useCortexStore((s) => s.activeSection);
+  const setActiveSection = useCortexStore((s) => s.setActiveSection);
+  const requestCopilotFocus = useCortexStore((s) => s.requestCopilotFocus);
 
-  const [activeSection, setActiveSection] = useState<NavSection>('command-center');
   const [hudOpen, setHudOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [railCollapsed, setRailCollapsed] = useState(false);
+
+  useKeyboardShortcuts();
+
+  // Escape closes every transient overlay (HUD, mobile nav, drawers).
+  useEffect(() => {
+    const closeModals = () => {
+      setHudOpen(false);
+      setMobileNavOpen(false);
+    };
+    window.addEventListener('cortex:close-modals', closeModals);
+    return () => window.removeEventListener('cortex:close-modals', closeModals);
+  }, []);
 
   // Hydrate persisted state once on mount via microtask to avoid React 19 set-state-in-effect warning
   useEffect(() => {
@@ -319,6 +336,16 @@ export function CortexMissionControl() {
             <span>Reset Baseline</span>
           </button>
         )}
+
+        {!(railCollapsed && !isMobileDrawer) && (
+          <div className="hidden lg:flex flex-wrap items-center gap-x-2 gap-y-1 px-3 pt-1 font-mono text-[10px] text-muted">
+            <span><kbd className="text-slate-300">⌘K</kbd> Copilot</span>
+            <span aria-hidden="true">·</span>
+            <span><kbd className="text-slate-300">Space</kbd> DVR</span>
+            <span aria-hidden="true">·</span>
+            <span><kbd className="text-slate-300">Esc</kbd> Close</span>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -376,12 +403,24 @@ export function CortexMissionControl() {
             </button>
 
             <h1 className="min-w-0 font-display text-base sm:text-lg font-semibold text-white truncate">
-              <span className="hidden sm:inline text-slate-400 font-normal">Mission Control / </span>
+              <span className="hidden lg:inline text-slate-400 font-normal">Mission Control / </span>
               {activeNavItem.label}
             </h1>
+            <LivePulseIndicator live={streaming} className="shrink-0" />
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={requestCopilotFocus}
+              title="Ask Cortex Copilot (Ctrl/⌘ + K)"
+              aria-label="Ask Cortex Copilot"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-medium rounded-lg border border-line bg-white/[0.04] hover:bg-white/[0.08] text-slate-200 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <Bot className="w-3.5 h-3.5 text-accent" aria-hidden="true" />
+              <span className="hidden md:inline">Ask Copilot</span>
+              <kbd className="hidden lg:inline font-mono text-[10px] text-muted">⌘K</kbd>
+            </button>
             <button
               type="button"
               onClick={hydrated ? handleOptimizeAll : undefined}
@@ -498,6 +537,9 @@ export function CortexMissionControl() {
           />
         )}
       </AnimatePresence>
+
+      {/* Transient action toasts with Undo */}
+      <ToastContainer />
     </div>
   );
 }

@@ -1,13 +1,19 @@
 import { create } from 'zustand';
 import type {
   AutomationRule,
+  CopilotContext,
+  CopilotContextKind,
   CortexState,
   GoalMode,
+  NavSection,
   SystemDecisionItem,
   TimelineMarkerCategory,
+  Toast,
+  ToastType,
 } from '@/lib/cortex-types';
 import {
   applyGoalMode,
+  buildContextualPrompt,
   applyOptimizationPlan as applyOptimizationPlanToState,
   cleanSelectedStorage,
   createInitialCortexState,
@@ -46,7 +52,20 @@ export interface CortexStoreState {
   dvrShowIncidentOverlays: boolean;
   dvrVisibleSeries: Record<DvrSeriesKey, boolean>;
 
+  // Navigation & transient UI (runtime only, never persisted)
+  activeSection: NavSection;
+  toasts: Toast[];
+  pendingCopilotContext: CopilotContext | null;
+  copilotFocusNonce: number;
+
   // Lifecycle & Engine Actions
+  setActiveSection: (section: NavSection) => void;
+  addToast: (message: string, type?: ToastType, canUndo?: boolean) => void;
+  removeToast: (toastId: string) => void;
+  setPendingCopilotContext: (context: CopilotContext | null) => void;
+  clearCopilotContext: () => void;
+  openCopilotContext: (kind: CopilotContextKind, targetId: string) => void;
+  requestCopilotFocus: () => void;
   hydrateFromStorage: (rawJson: string | null) => void;
   toggleStreaming: () => void;
   tickTelemetry: () => void;
@@ -132,6 +151,27 @@ function clampFrame(index: number, count: number): number {
 }
 
 const MAX_HISTORY = 12;
+const MAX_TOASTS = 3;
+let toastSequence = 0;
+
+function withToast(
+  toasts: Toast[],
+  message: string,
+  type: ToastType = 'success',
+  canUndo = false,
+): Toast[] {
+  const toast: Toast = {
+    id: `toast-${Date.now()}-${toastSequence++}`,
+    message,
+    type,
+    canUndo,
+  };
+  // Only the most recent change can be undone, so older undo toasts lose their button.
+  const existing = canUndo
+    ? toasts.map((item) => (item.canUndo ? { ...item, canUndo: false } : item))
+    : toasts;
+  return [...existing, toast].slice(-MAX_TOASTS);
+}
 
 function recordHistory(
   state: CortexStoreState,
@@ -163,6 +203,40 @@ export const useCortexStore = create<CortexStoreState>((set) => ({
     gpu: true,
     disk: false,
   },
+
+  activeSection: 'command-center',
+  toasts: [],
+  pendingCopilotContext: null,
+  copilotFocusNonce: 0,
+
+  setActiveSection: (section) => set({ activeSection: section }),
+
+  addToast: (message, type = 'success', canUndo = false) =>
+    set((state) => ({ toasts: withToast(state.toasts, message, type, canUndo) })),
+
+  removeToast: (toastId) =>
+    set((state) => ({ toasts: state.toasts.filter((toast) => toast.id !== toastId) })),
+
+  setPendingCopilotContext: (context) => set({ pendingCopilotContext: context }),
+
+  clearCopilotContext: () => set({ pendingCopilotContext: null }),
+
+  openCopilotContext: (kind, targetId) =>
+    set((state) => {
+      const context = buildContextualPrompt(kind, state.cortex, targetId);
+      if (!context) return state;
+      return {
+        pendingCopilotContext: context,
+        activeSection: 'copilot',
+        copilotFocusNonce: state.copilotFocusNonce + 1,
+      };
+    }),
+
+  requestCopilotFocus: () =>
+    set((state) => ({
+      activeSection: 'copilot',
+      copilotFocusNonce: state.copilotFocusNonce + 1,
+    })),
 
   hydrateFromStorage: (rawJson) =>
     set((state) => {
@@ -198,10 +272,14 @@ export const useCortexStore = create<CortexStoreState>((set) => ({
   applyPlan: () =>
     set((state) => {
       const next = applyOptimizationPlanToState(state.cortex);
+      const changed = next !== state.cortex;
       return {
         cortex: next,
         history: recordHistory(state, 'Applied optimization plan', next),
         dvrFrameIndex: Math.max(0, next.timelineSnapshots.length - 1),
+        toasts: changed
+          ? withToast(state.toasts, 'Optimization plan applied', 'success', true)
+          : withToast(state.toasts, 'Nothing left to apply — system already optimized', 'info'),
       };
     }),
 
@@ -209,20 +287,28 @@ export const useCortexStore = create<CortexStoreState>((set) => ({
     set((state) => {
       const [last, ...rest] = state.history;
       if (!last) return state;
+      const cleared = state.toasts.map((toast) =>
+        toast.canUndo ? { ...toast, canUndo: false } : toast,
+      );
       return {
         cortex: last.cortex,
         history: rest,
         dvrFrameIndex: Math.max(0, last.cortex.timelineSnapshots.length - 1),
+        toasts: withToast(cleared, `Reverted: ${last.label}`, 'info'),
       };
     }),
 
   optimizeAll: () =>
     set((state) => {
       const next = optimizeAllBottlenecks(state.cortex);
+      const changed = next !== state.cortex;
       return {
         cortex: next,
         history: recordHistory(state, 'Optimize bottlenecks', next),
         dvrFrameIndex: Math.max(0, next.timelineSnapshots.length - 1),
+        toasts: changed
+          ? withToast(state.toasts, 'All bottlenecks optimized', 'success', true)
+          : withToast(state.toasts, 'No active bottlenecks to resolve', 'info'),
       };
     }),
 
@@ -230,10 +316,14 @@ export const useCortexStore = create<CortexStoreState>((set) => ({
     set((state) => {
       const next = optimizeProcessById(state.cortex, processId);
       const name = state.cortex.processes.find((p) => p.id === processId)?.name ?? 'process';
+      const changed = next !== state.cortex;
       return {
         cortex: next,
         history: recordHistory(state, `Optimize ${name}`, next),
         dvrFrameIndex: Math.max(0, next.timelineSnapshots.length - 1),
+        toasts: changed
+          ? withToast(state.toasts, `Optimized ${name}`, 'success', true)
+          : withToast(state.toasts, `${name} is already optimized`, 'info'),
       };
     }),
 
@@ -269,18 +359,26 @@ export const useCortexStore = create<CortexStoreState>((set) => ({
   cleanStorage: (candidateIds) =>
     set((state) => {
       const next = cleanSelectedStorage(state.cortex, candidateIds);
+      const changed = next !== state.cortex;
       return {
         cortex: next,
         history: recordHistory(state, 'Clean storage', next),
+        toasts: changed
+          ? withToast(state.toasts, 'Selected storage cleaned', 'success', true)
+          : withToast(state.toasts, 'Nothing selected to clean', 'info'),
       };
     }),
 
   organizeDesktop: () =>
     set((state) => {
       const next = organizeDesktopWorkspace(state.cortex);
+      const changed = next !== state.cortex;
       return {
         cortex: next,
         history: recordHistory(state, 'Organize desktop', next),
+        toasts: changed
+          ? withToast(state.toasts, 'Desktop workspace organized', 'success', true)
+          : withToast(state.toasts, 'Desktop is already organized', 'info'),
       };
     }),
 
@@ -289,9 +387,18 @@ export const useCortexStore = create<CortexStoreState>((set) => ({
       const next = toggleStartupApp(state.cortex, appId);
       const name = state.cortex.startupApps.find((a) => a.id === appId)?.name ?? 'startup app';
       const enabled = state.cortex.startupApps.find((a) => a.id === appId)?.enabled;
+      const changed = next !== state.cortex;
       return {
         cortex: next,
         history: recordHistory(state, `${enabled ? 'Disable' : 'Enable'} ${name}`, next),
+        toasts: changed
+          ? withToast(
+              state.toasts,
+              `${enabled ? 'Disabled' : 'Enabled'} ${name} at startup`,
+              'success',
+              true,
+            )
+          : state.toasts,
       };
     }),
 
@@ -313,9 +420,13 @@ export const useCortexStore = create<CortexStoreState>((set) => ({
     set((state) => {
       const next = triggerAutomationRule(state.cortex, ruleId);
       const name = state.cortex.automationRules.find((r) => r.id === ruleId)?.name ?? 'rule';
+      const changed = next !== state.cortex;
       return {
         cortex: next,
         history: recordHistory(state, `Run ${name}`, next),
+        toasts: changed
+          ? withToast(state.toasts, `Ran rule: ${name}`, 'success', true)
+          : withToast(state.toasts, `Rule "${name}" made no changes`, 'info'),
       };
     }),
 
@@ -354,11 +465,16 @@ export const useCortexStore = create<CortexStoreState>((set) => ({
 
   applyDecision: (decision) =>
     set((state) => {
+      const toastFor = (changed: boolean, message: string) =>
+        changed
+          ? withToast(state.toasts, message, 'success', true)
+          : withToast(state.toasts, 'No change — action was already applied', 'info');
       if (decision.actionType === 'disable_startup') {
         const next = toggleStartupApp(state.cortex, decision.targetId);
         return {
           cortex: next,
           history: recordHistory(state, 'Disable startup app', next),
+          toasts: toastFor(next !== state.cortex, 'Startup app disabled'),
         };
       }
       if (decision.actionType === 'clean_candidate') {
@@ -366,6 +482,7 @@ export const useCortexStore = create<CortexStoreState>((set) => ({
         return {
           cortex: next,
           history: recordHistory(state, 'Clean storage candidate', next),
+          toasts: toastFor(next !== state.cortex, 'Storage candidate cleaned'),
         };
       }
       if (decision.actionType === 'optimize_process') {
@@ -374,6 +491,7 @@ export const useCortexStore = create<CortexStoreState>((set) => ({
           cortex: next,
           history: recordHistory(state, 'Optimize process', next),
           dvrFrameIndex: Math.max(0, next.timelineSnapshots.length - 1),
+          toasts: toastFor(next !== state.cortex, 'Process optimized'),
         };
       }
       return state;
@@ -389,26 +507,37 @@ export const useCortexStore = create<CortexStoreState>((set) => ({
       const nextCortex = primaryProcess
         ? optimizeProcessById(state.cortex, primaryProcess.id)
         : state.cortex;
+      const resolvedIncidents = nextCortex.incidents.map((inc) =>
+        inc.id === incidentId ? { ...inc, status: 'Resolved' as const } : inc,
+      );
+      const next: CortexState = {
+        ...nextCortex,
+        incidents: resolvedIncidents,
+        activityLog: target
+          ? [
+              {
+                id: `act-${Date.now()}-${incidentId}`,
+                timestamp: new Date().toLocaleTimeString([], { hour12: false }),
+                actor: 'Operator' as const,
+                summary: `Resolved ${target.incidentCode}`,
+                outcome: target.rootCause,
+              },
+              ...nextCortex.activityLog,
+            ].slice(0, 12)
+          : nextCortex.activityLog,
+      };
+      const alreadyResolved = target?.status === 'Resolved';
       return {
-        cortex: {
-          ...nextCortex,
-          incidents: nextCortex.incidents.map((inc) =>
-            inc.id === incidentId ? { ...inc, status: 'Resolved' as const } : inc,
-          ),
-          activityLog: target
-            ? [
-                {
-                  id: `act-${Date.now()}-${incidentId}`,
-                  timestamp: new Date().toLocaleTimeString([], { hour12: false }),
-                  actor: 'Operator' as const,
-                  summary: `Resolved ${target.incidentCode}`,
-                  outcome: target.rootCause,
-                },
-                ...nextCortex.activityLog,
-              ].slice(0, 12)
-            : nextCortex.activityLog,
-        },
+        cortex: next,
         history: recordHistory(state, 'Resolve incident', nextCortex),
+        toasts: alreadyResolved
+          ? withToast(state.toasts, `${target?.incidentCode ?? 'Incident'} is already resolved`, 'info')
+          : withToast(
+              state.toasts,
+              `Resolved ${target?.incidentCode ?? 'incident'}`,
+              'success',
+              true,
+            ),
       };
     }),
 
@@ -419,6 +548,8 @@ export const useCortexStore = create<CortexStoreState>((set) => ({
       dvrFrameIndex: 1,
       dvrPlaying: false,
       dvrMarkerFilter: 'all',
+      toasts: [],
+      pendingCopilotContext: null,
     }),
 
   setDvrFrame: (index) =>

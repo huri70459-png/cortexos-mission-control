@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   applyGoalMode,
   applyOptimizationPlan,
+  buildContextualPrompt,
   buildDvrChartSeries,
   cleanSelectedStorage,
   compareTwinSnapshots,
@@ -18,6 +19,7 @@ import {
   computeSystemDecisions,
   computeWhatChangedSummary,
   createInitialCortexState,
+  deriveAnomalyBands,
   deriveDvrIncidentWindows,
   evaluateProcessRisk,
   filterSnapshotsByMarker,
@@ -30,6 +32,12 @@ import {
   updateProcessChildNode,
 } from './cortex-engine';
 import { serializePersistedState, useCortexStore } from '../stores/cortexStore';
+import {
+  recordCopilotUnavailable,
+  recordHttpRequest,
+  renderMetrics,
+  resetMetrics,
+} from './metrics';
 
 test('initial state computes health score, reclaimable storage, and boot delay', () => {
   const state = createInitialCortexState();
@@ -337,3 +345,120 @@ test('store applyPlan records history and undoLastChange restores the prior stat
   assert.deepEqual(afterUndo.cortex.cleanupCandidates, startCortex.cleanupCandidates);
 });
 
+test('deriveAnomalyBands flags a statistical spike and ignores a flat series', () => {
+  const flat = [
+    { label: 'a', cpu: 40, ram: 60, gpu: 20, disk: 70, networkMbps: 10 },
+    { label: 'b', cpu: 40, ram: 60, gpu: 20, disk: 70, networkMbps: 10 },
+    { label: 'c', cpu: 40, ram: 60, gpu: 20, disk: 70, networkMbps: 10 },
+  ];
+  assert.deepEqual(deriveAnomalyBands(flat), []);
+
+  const spiked = [
+    { label: 'a', cpu: 40, ram: 60, gpu: 20, disk: 70, networkMbps: 10 },
+    { label: 'b', cpu: 42, ram: 60, gpu: 20, disk: 70, networkMbps: 10 },
+    { label: 'c', cpu: 95, ram: 60, gpu: 20, disk: 70, networkMbps: 10 },
+    { label: 'd', cpu: 88, ram: 60, gpu: 20, disk: 70, networkMbps: 10 },
+    { label: 'e', cpu: 41, ram: 60, gpu: 20, disk: 70, networkMbps: 10 },
+    { label: 'f', cpu: 39, ram: 60, gpu: 20, disk: 70, networkMbps: 10 },
+  ];
+  const bands = deriveAnomalyBands(spiked);
+  assert.equal(bands.length, 1);
+  assert.equal(bands[0].startLabel, 'c');
+  assert.equal(bands[0].endLabel, 'd');
+  assert.equal(bands[0].metric, 'cpu');
+  assert.equal(bands[0].peakValue, 95);
+  assert.equal(bands[0].pointCount, 2);
+
+  // Every seeded chart range has at least one anomaly peak to shade.
+  const state = createInitialCortexState();
+  for (const points of Object.values(state.timeSeries)) {
+    assert.ok(deriveAnomalyBands(points).length >= 1);
+  }
+});
+
+test('buildContextualPrompt produces scoped prompts for process, incident, and plan item', () => {
+  const state = createInitialCortexState();
+
+  const processPrompt = buildContextualPrompt('process', state, 'chrome');
+  assert.ok(processPrompt);
+  assert.equal(processPrompt.kind, 'process');
+  assert.equal(processPrompt.targetId, 'chrome');
+  const chrome = state.processes.find((p) => p.id === 'chrome')!;
+  assert.match(processPrompt.prompt, /chrome\.exe/);
+  assert.ok(processPrompt.prompt.includes(`${chrome.ramGb} GB RAM`));
+
+  const firstIncident = state.incidents[0];
+  const incidentPrompt = buildContextualPrompt('incident', state, firstIncident.id);
+  assert.ok(incidentPrompt);
+  assert.equal(incidentPrompt.label, firstIncident.incidentCode);
+  assert.ok(incidentPrompt.prompt.includes(firstIncident.rootCause));
+
+  const plan = computeOptimizationPlan(state);
+  assert.ok(plan.items.length > 0);
+  const planPrompt = buildContextualPrompt('plan-item', state, plan.items[0].id);
+  assert.ok(planPrompt);
+  assert.equal(planPrompt.label, plan.items[0].title);
+  assert.ok(planPrompt.prompt.includes(plan.items[0].title));
+  assert.ok(planPrompt.prompt.includes('#1 of'));
+
+  assert.equal(buildContextualPrompt('process', state, 'missing-id'), null);
+  assert.equal(buildContextualPrompt('incident', state, 'missing-id'), null);
+  assert.equal(buildContextualPrompt('plan-item', state, 'missing-id'), null);
+});
+
+test('store toasts track undoable actions, demote older undo toasts, and openCopilotContext navigates', () => {
+  const store = useCortexStore.getState();
+  store.resetBaseline();
+  useCortexStore.getState().setActiveSection('command-center');
+
+  useCortexStore.getState().optimizeProcess('discord');
+  let state = useCortexStore.getState();
+  assert.equal(state.toasts.length, 1);
+  assert.equal(state.toasts[0].canUndo, true);
+  assert.match(state.toasts[0].message, /Discord/i);
+
+  useCortexStore.getState().organizeDesktop();
+  state = useCortexStore.getState();
+  assert.equal(state.toasts.length, 2);
+  assert.equal(state.toasts[0].canUndo, false, 'older toast must lose its Undo once a newer change lands');
+  assert.equal(state.toasts[1].canUndo, true);
+
+  useCortexStore.getState().undoLastChange();
+  useCortexStore.getState().removeToast(state.toasts[1].id);
+  state = useCortexStore.getState();
+  assert.ok(state.toasts.some((t) => /Reverted: Organize desktop/.test(t.message)));
+  assert.ok(state.toasts.every((t) => !t.canUndo));
+
+  const nonceBefore = state.copilotFocusNonce;
+  useCortexStore.getState().openCopilotContext('incident', state.cortex.incidents[0].id);
+  state = useCortexStore.getState();
+  assert.equal(state.activeSection, 'copilot');
+  assert.equal(state.pendingCopilotContext?.kind, 'incident');
+  assert.equal(state.copilotFocusNonce, nonceBefore + 1);
+
+  useCortexStore.getState().clearCopilotContext();
+  assert.equal(useCortexStore.getState().pendingCopilotContext, null);
+
+  useCortexStore.getState().setActiveSection('command-center');
+  useCortexStore.getState().resetBaseline();
+});
+
+
+test('metrics registry renders Prometheus counters, histogram buckets and degraded reasons', () => {
+  resetMetrics();
+  recordHttpRequest('/api/copilot', 'POST', 200, 0.4);
+  recordHttpRequest('/api/copilot', 'POST', 500, 1.5);
+  recordCopilotUnavailable('missing_api_key');
+
+  const output = renderMetrics();
+  assert.match(output, /cortexos_http_requests_total\{route="\/api\/copilot",method="POST",status="200"\} 1/);
+  assert.match(output, /cortexos_http_requests_total\{route="\/api\/copilot",method="POST",status="500"\} 1/);
+  assert.match(output, /cortexos_http_request_duration_seconds_bucket\{route="\/api\/copilot",method="POST",le="0\.5"\} 1/);
+  assert.match(output, /cortexos_http_request_duration_seconds_bucket\{route="\/api\/copilot",method="POST",le="2"\} 2/);
+  assert.match(output, /cortexos_http_request_duration_seconds_bucket\{route="\/api\/copilot",method="POST",le="\+Inf"\} 2/);
+  assert.match(output, /cortexos_http_request_duration_seconds_count\{route="\/api\/copilot",method="POST"\} 2/);
+  assert.match(output, /cortexos_copilot_unavailable_total\{reason="missing_api_key"\} 1/);
+
+  resetMetrics();
+  assert.doesNotMatch(renderMetrics(), /cortexos_copilot_unavailable_total\{/);
+});

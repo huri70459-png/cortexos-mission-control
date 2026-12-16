@@ -1,5 +1,8 @@
 import type {
+  AnomalyBand,
   AutomationRule,
+  CopilotContext,
+  CopilotContextKind,
   CortexState,
   DigitalTwinStatusSummary,
   GoalMode,
@@ -2338,6 +2341,121 @@ export function computeDigitalTwinStatus(
     dataFreshness: streaming ? 'Live · 1.8s sync' : 'Paused · Snapshot held',
     latestTimeLabel: last?.timeLabel ?? 'Now',
   };
+}
+
+const ANOMALY_METRICS = ['cpu', 'ram', 'gpu'] as const;
+
+export function deriveAnomalyBands(points: TelemetryPoint[], sigma = 1): AnomalyBand[] {
+  if (points.length < 3) return [];
+
+  const thresholds = ANOMALY_METRICS.map((metric) => {
+    const values = points.map((p) => p[metric]);
+    const mean = values.reduce((sum, v) => sum + v, 0) / values.length;
+    const variance = values.reduce((sum, v) => sum + (v - mean) ** 2, 0) / values.length;
+    return { metric, mean, sd: Math.sqrt(variance) };
+  });
+
+  const flags = points.map((point) => {
+    let hit: { metric: AnomalyBand['metric']; value: number; excess: number } | null = null;
+    for (const { metric, mean, sd } of thresholds) {
+      if (sd <= 0) continue;
+      const excess = (point[metric] - mean) / sd;
+      if (excess > sigma && (!hit || excess > hit.excess)) {
+        hit = { metric, value: point[metric], excess };
+      }
+    }
+    return hit;
+  });
+
+  const bands: AnomalyBand[] = [];
+  let index = 0;
+  while (index < points.length) {
+    const hit = flags[index];
+    if (!hit) {
+      index += 1;
+      continue;
+    }
+    const start = index;
+    let peak = {
+      label: points[start].label,
+      value: hit.value,
+      metric: hit.metric,
+      excess: hit.excess,
+    };
+    while (index < points.length && flags[index]) {
+      const current = flags[index]!;
+      if (current.excess > peak.excess) {
+        peak = {
+          label: points[index].label,
+          value: current.value,
+          metric: current.metric,
+          excess: current.excess,
+        };
+      }
+      index += 1;
+    }
+    bands.push({
+      startLabel: points[start].label,
+      endLabel: points[index - 1].label,
+      peakLabel: peak.label,
+      peakValue: peak.value,
+      metric: peak.metric,
+      pointCount: index - start,
+    });
+  }
+  return bands;
+}
+
+export function buildContextualPrompt(
+  kind: CopilotContextKind,
+  state: CortexState,
+  targetId: string,
+): CopilotContext | null {
+  if (kind === 'process') {
+    const proc = state.processes.find((p) => p.id === targetId);
+    if (!proc) return null;
+    const risk = evaluateProcessRisk(proc);
+    const prompt = [
+      `Analyze process "${proc.name}" (${proc.executable}, id: ${proc.id}).`,
+      `Current telemetry: ${proc.ramGb} GB RAM, ${proc.cpuPct}% CPU, ${proc.diskIoMbps} MB/s disk, ${proc.networkMbps} Mbps network.`,
+      `Impact: ${proc.impact} · risk score ${risk.score}/100 (${risk.tier}) · energy ${proc.energyImpact}.`,
+      `Suspected memory leak: ${proc.isLeakSuspected ? 'yes' : 'no'} · already optimized: ${proc.optimized ? 'yes' : 'no'}.`,
+      `Known cause: ${proc.aiCause}`,
+      `Should I optimize it now, and what should I watch afterwards?`,
+    ].join(' ');
+    return { kind, targetId: proc.id, label: proc.name, prompt };
+  }
+
+  if (kind === 'incident') {
+    const inc = state.incidents.find((i) => i.id === targetId);
+    if (!inc) return null;
+    const prompt = [
+      `Analyze incident ${inc.incidentCode} — "${inc.title}" (id: ${inc.id}).`,
+      `Severity ${inc.severity} · status ${inc.status} · started ${inc.startTime} · duration ${inc.duration}.`,
+      `Root cause: ${inc.rootCause}`,
+      `Impact: ${inc.impactSummary}`,
+      `Affected processes: ${inc.affectedProcesses.join(', ') || 'none recorded'}.`,
+      `Is this fully resolved, and what should I check next to prevent a repeat?`,
+    ].join(' ');
+    return { kind, targetId: inc.id, label: inc.incidentCode, prompt };
+  }
+
+  if (kind === 'plan-item') {
+    const plan = computeOptimizationPlan(state);
+    const rank = plan.items.findIndex((item) => item.id === targetId);
+    if (rank === -1) return null;
+    const item = plan.items[rank];
+    const prompt = [
+      `Explain optimization plan item "${item.title}" (id: ${item.id}, target: ${item.targetId}).`,
+      `Why it is recommended: ${item.detail}`,
+      `Expected gain: ${item.estimatedGain} · +${item.healthGainPts} health pts.`,
+      `It is ranked #${rank + 1} of ${plan.items.length} in a plan projected to raise health from ${plan.healthScoreBefore} to ${plan.healthScoreProjected}.`,
+      `Should I apply it now, and what trade-offs should I expect?`,
+    ].join(' ');
+    return { kind, targetId: item.id, label: item.title, prompt };
+  }
+
+  return null;
 }
 
 

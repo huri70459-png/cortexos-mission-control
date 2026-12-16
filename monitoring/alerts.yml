@@ -1,0 +1,94 @@
+groups:
+  - name: cortexos-copilot-slo
+    rules:
+      - alert: CortexCopilotAvailabilityFastBurn
+        expr: |
+          (
+            sum(rate(cortexos_http_requests_total{route="/api/copilot",method="POST"}[1h])) > 0
+            and
+            (
+              sum(rate(cortexos_http_requests_total{route="/api/copilot",method="POST",status=~"5.."}[1h]))
+              /
+              sum(rate(cortexos_http_requests_total{route="/api/copilot",method="POST"}[1h]))
+            ) > 0.072
+          )
+          and
+          (
+            sum(rate(cortexos_http_requests_total{route="/api/copilot",method="POST"}[5m])) > 0
+            and
+            (
+              sum(rate(cortexos_http_requests_total{route="/api/copilot",method="POST",status=~"5.."}[5m]))
+              /
+              sum(rate(cortexos_http_requests_total{route="/api/copilot",method="POST"}[5m]))
+            ) > 0.072
+          )
+        for: 2m
+        labels:
+          severity: critical
+          slo: copilot_availability
+        annotations:
+          summary: "Copilot API is burning the 99.5% availability budget at 14.4x or more"
+          description: "5xx ratio for POST /api/copilot exceeds 7.2% over both 1h and 5m windows. At this rate the 28-day availability error budget is exhausted in under 2 days."
+          runbook_url: "https://github.com/huri70459-png/cortexos-mission-control/blob/main/monitoring/runbooks/copilot-availability-burn.md"
+          dashboard_url: "https://github.com/huri70459-png/cortexos-mission-control/blob/main/monitoring/dashboards/cortexos-copilot.json"
+
+      - alert: CortexCopilotAvailabilitySlowBurn
+        expr: |
+          (
+            sum(rate(cortexos_http_requests_total{route="/api/copilot",method="POST"}[6h])) > 0
+            and
+            (
+              sum(rate(cortexos_http_requests_total{route="/api/copilot",method="POST",status=~"5.."}[6h]))
+              /
+              sum(rate(cortexos_http_requests_total{route="/api/copilot",method="POST"}[6h]))
+            ) > 0.03
+          )
+          and
+          (
+            sum(rate(cortexos_http_requests_total{route="/api/copilot",method="POST"}[30m])) > 0
+            and
+            (
+              sum(rate(cortexos_http_requests_total{route="/api/copilot",method="POST",status=~"5.."}[30m]))
+              /
+              sum(rate(cortexos_http_requests_total{route="/api/copilot",method="POST"}[30m]))
+            ) > 0.03
+          )
+        for: 15m
+        labels:
+          severity: warning
+          slo: copilot_availability
+        annotations:
+          summary: "Copilot API is burning the 99.5% availability budget at 6x or more"
+          description: "5xx ratio for POST /api/copilot exceeds 3% over both 6h and 30m windows. Investigate before the budget is exhausted."
+          runbook_url: "https://github.com/huri70459-png/cortexos-mission-control/blob/main/monitoring/runbooks/copilot-availability-burn.md"
+          dashboard_url: "https://github.com/huri70459-png/cortexos-mission-control/blob/main/monitoring/dashboards/cortexos-copilot.json"
+
+      - alert: CortexCopilotLatencyHigh
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum(rate(cortexos_http_request_duration_seconds_bucket{route="/api/copilot",method="POST"}[5m])) by (le)
+          ) > 5
+          and on()
+          sum(rate(cortexos_http_request_duration_seconds_count{route="/api/copilot",method="POST"}[5m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+          slo: copilot_latency
+        annotations:
+          summary: "Copilot API p95 latency is above 5s"
+          description: "The 95th percentile latency of POST /api/copilot has exceeded the 5s SLO threshold for 10 minutes."
+          runbook_url: "https://github.com/huri70459-png/cortexos-mission-control/blob/main/monitoring/runbooks/copilot-latency.md"
+          dashboard_url: "https://github.com/huri70459-png/cortexos-mission-control/blob/main/monitoring/dashboards/cortexos-copilot.json"
+
+      - alert: CortexCopilotUnavailable
+        expr: sum by (reason) (increase(cortexos_copilot_unavailable_total[15m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+          slo: copilot_availability
+        annotations:
+          summary: "Copilot requests are degrading ({{ $labels.reason }})"
+          description: "POST /api/copilot returned fallback or error responses because of {{ $labels.reason }} in the last 15 minutes."
+          runbook_url: "https://github.com/huri70459-png/cortexos-mission-control/blob/main/monitoring/runbooks/copilot-unavailable.md"
+          dashboard_url: "https://github.com/huri70459-png/cortexos-mission-control/blob/main/monitoring/dashboards/cortexos-copilot.json"

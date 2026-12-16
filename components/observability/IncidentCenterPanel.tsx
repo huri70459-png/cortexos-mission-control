@@ -1,8 +1,9 @@
 'use client';
 
 import { useState } from 'react';
-import { CheckCircle2, History, ShieldAlert } from 'lucide-react';
+import { Bot, CheckCircle2, History, ShieldAlert } from 'lucide-react';
 import type { IncidentReport } from '@/lib/cortex-types';
+import { useCortexStore } from '@/stores/cortexStore';
 
 interface IncidentCenterPanelProps {
   incidents: IncidentReport[];
@@ -20,6 +21,7 @@ export function IncidentCenterPanel({
   onViewAllReports,
 }: IncidentCenterPanelProps) {
   const [filter, setFilter] = useState<IncidentFilter>('all');
+  const openCopilotContext = useCortexStore((s) => s.openCopilotContext);
 
   const openCount = incidents.filter((i) => i.status === 'Monitoring').length;
   const visibleIncidents =
@@ -132,6 +134,16 @@ export function IncidentCenterPanel({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => openCopilotContext('incident', inc.id)}
+                    aria-label={`Ask Copilot about ${inc.incidentCode}`}
+                    title="Ask Cortex Copilot about this incident"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-200 bg-white/[0.05] hover:bg-white/[0.1] rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <Bot className="w-3 h-3 text-accent" aria-hidden="true" />
+                    Ask Copilot
+                  </button>
                   <button
                     type="button"
                     onClick={() => onJumpToIncident(inc.incidentCode)}

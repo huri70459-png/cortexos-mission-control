@@ -6,20 +6,24 @@ import {
   Area,
   AreaChart,
   CartesianGrid,
+  ReferenceArea,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
-import type { CortexState, TelemetryPoint, TimeRange } from '@/lib/cortex-types';
+import type { AnomalyBand, CortexState, TelemetryPoint, TimeRange } from '@/lib/cortex-types';
 import {
   computeDiskPct,
   computePredictedDiskDays,
   computeRamForecast,
   computeRamPct,
+  deriveAnomalyBands,
   formatTimeSeriesForRange,
 } from '@/lib/cortex-engine';
 import { DvrTimelinePlayer } from '@/components/DvrTimelinePlayer';
+import { LivePulseIndicator } from '@/components/ui/LivePulseIndicator';
+import { useCortexStore } from '@/stores/cortexStore';
 
 interface PerformanceViewProps {
   state: CortexState;
@@ -57,10 +61,27 @@ function AnalyticsTooltip({ active, payload }: AnalyticsTooltipProps) {
   );
 }
 
+function bandAxisRange(
+  points: TelemetryPoint[],
+  band: AnomalyBand,
+): { x1: string; x2: string } {
+  const start = points.findIndex((p) => p.label === band.startLabel);
+  const end = points.findIndex((p) => p.label === band.endLabel);
+  if (band.startLabel !== band.endLabel || start < 0) {
+    return { x1: band.startLabel, x2: band.endLabel };
+  }
+  // A single-point anomaly has no width on a category axis; stretch it to one neighbouring slot.
+  if (end < points.length - 1) return { x1: band.startLabel, x2: points[end + 1].label };
+  if (start > 0) return { x1: points[start - 1].label, x2: band.endLabel };
+  return { x1: band.startLabel, x2: band.endLabel };
+}
+
 export function PerformanceView({ state }: PerformanceViewProps) {
   const [range, setRange] = useState<TimeRange>('1m');
+  const streaming = useCortexStore((s) => s.streaming);
 
   const seriesData = formatTimeSeriesForRange(state, range);
+  const anomalyBands = deriveAnomalyBands(seriesData);
   const ramPct = computeRamPct(state.metrics);
   const diskPct = computeDiskPct(state.metrics);
   const diskPrediction = computePredictedDiskDays(state);
@@ -122,9 +143,12 @@ export function PerformanceView({ state }: PerformanceViewProps) {
       <section className="rounded-2xl bg-surface/80 border border-white/[0.08] p-5 sm:p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
           <div>
-            <h3 className="text-base font-display font-semibold text-white">
-              Time-Series Hardware Analytics
-            </h3>
+            <div className="flex items-center gap-2.5">
+              <h3 className="text-base font-display font-semibold text-white">
+                Time-Series Hardware Analytics
+              </h3>
+              <LivePulseIndicator live={streaming} />
+            </div>
             <p className="text-xs text-slate-400 mt-0.5">
               Inspect CPU, RAM, GPU, and Disk utilization curves across rolling windows
             </p>
@@ -175,6 +199,24 @@ export function PerformanceView({ state }: PerformanceViewProps) {
                 unit="%"
               />
               <Tooltip content={<AnalyticsTooltip />} />
+              {anomalyBands.map((band) => {
+                const { x1, x2 } = bandAxisRange(seriesData, band);
+                return (
+                  <ReferenceArea
+                    key={`${band.startLabel}-${band.endLabel}-${band.metric}`}
+                    x1={x1}
+                    x2={x2}
+                    y1={0}
+                    y2={100}
+                    fill="var(--color-warn)"
+                    fillOpacity={0.1}
+                    stroke="var(--color-warn)"
+                    strokeOpacity={0.4}
+                    strokeDasharray="3 3"
+                    ifOverflow="hidden"
+                  />
+                );
+              })}
               <Area
                 type="monotone"
                 dataKey="cpu"
@@ -213,6 +255,21 @@ export function PerformanceView({ state }: PerformanceViewProps) {
               />
             </AreaChart>
           </ResponsiveContainer>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              className="inline-block w-3 h-2 rounded-sm border border-dashed border-warn/60 bg-warn/10"
+              aria-hidden="true"
+            />
+            {anomalyBands.length > 0
+              ? `${anomalyBands.length} anomaly window${anomalyBands.length === 1 ? '' : 's'} shaded — ${anomalyBands
+                  .map((b) => `${b.metric.toUpperCase()} peak ${b.peakValue}% at ${b.peakLabel}`)
+                  .join(' · ')}`
+              : 'No anomalous peaks in this window'}
+          </span>
+          <span className="font-mono">Anomaly = CPU, RAM or GPU more than 1σ above the window mean</span>
         </div>
       </section>
 

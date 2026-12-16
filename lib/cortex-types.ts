@@ -420,3 +420,30 @@ export interface CopilotAnalysisResponse {
   }>;
   suggestedActions: CopilotActionSuggestion[];
 }
+
+export type ToastType = 'success' | 'error' | 'info';
+
+export interface Toast {
+  id: string;
+  message: string;
+  type: ToastType;
+  canUndo: boolean;
+}
+
+export type CopilotContextKind = 'process' | 'incident' | 'plan-item';
+
+export interface CopilotContext {
+  kind: CopilotContextKind;
+  targetId: string;
+  label: string;
+  prompt: string;
+}
+
+export interface AnomalyBand {
+  startLabel: string;
+  endLabel: string;
+  peakLabel: string;
+  peakValue: number;
+  metric: 'cpu' | 'ram' | 'gpu' | 'disk';
+  pointCount: number;
+}
