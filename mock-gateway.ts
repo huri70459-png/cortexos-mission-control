@@ -35,9 +35,27 @@ const server = createServer((req, res) => {
             name: 'chrome.exe',
             ram_mb: Math.floor(Math.random() * 1500) + 1200,
             cpu_pct: Number((Math.random() * 15).toFixed(1)),
+            connections: [
+              { ip: '142.250.183.14', port: 443, domain: 'google.com', bytes_sent: 5_200_000, bytes_received: 21_000_000, protocol: 'TCP' },
+              { ip: '34.117.59.81', port: 80, domain: 'doubleclick.net', bytes_sent: 180_000, bytes_received: 640_000, protocol: 'TCP' },
+            ],
           },
-          { name: 'vscode.exe', ram_mb: 850, cpu_pct: 5.2 },
-          { name: 'discord.exe', ram_mb: 420, cpu_pct: 2.1 },
+          {
+            name: 'vscode.exe',
+            ram_mb: 850,
+            cpu_pct: 5.2,
+            connections: [
+              { ip: '140.82.121.4', port: 443, domain: 'github.com', bytes_sent: 900_000, bytes_received: 4_100_000, protocol: 'TCP' },
+            ],
+          },
+          {
+            name: 'discord.exe',
+            ram_mb: 420,
+            cpu_pct: 2.1,
+            connections: [
+              { ip: '162.159.128.233', port: 443, domain: 'discord.gg', bytes_sent: 2_400_000, bytes_received: 9_800_000, protocol: 'UDP' },
+            ],
+          },
         ],
       }),
     );

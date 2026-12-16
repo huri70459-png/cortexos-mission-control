@@ -1,10 +1,11 @@
-import type { SystemMetrics } from './cortex-types';
+import type { NetworkEndpoint, SystemMetrics } from './cortex-types';
 
 export type GatewayProcessUpdate = {
   name?: string;
   executable?: string;
   ramGb?: number;
   cpuPct?: number;
+  networkEndpoints?: NetworkEndpoint[];
 };
 
 export type GatewaySnapshot = {
@@ -96,7 +97,28 @@ export function mapGatewaySnapshot(raw: unknown): GatewaySnapshot {
     if (ramGbDirect !== undefined) update.ramGb = ramGbDirect;
     else if (ramMb !== undefined) update.ramGb = ramMb / 1024;
     if (cpuPct !== undefined) update.cpuPct = Math.min(100, cpuPct);
-    if (update.ramGb !== undefined || update.cpuPct !== undefined) processes.push(update);
+    const rawConnections = Array.isArray(item.connections) ? item.connections : [];
+    const endpoints: NetworkEndpoint[] = rawConnections
+      .slice(0, 8)
+      .map((conn: unknown, idx: number): NetworkEndpoint => {
+        const c = isRecord(conn) ? conn : {};
+        const protocol = c.protocol === 'UDP' ? 'UDP' : 'TCP';
+        return {
+          id: `${(name ?? executable ?? 'proc').toLowerCase()}-net-${idx}`,
+          ip: typeof c.ip === 'string' ? c.ip : '0.0.0.0',
+          port: typeof c.port === 'number' && c.port >= 0 ? c.port : 0,
+          domain: typeof c.domain === 'string' ? c.domain : undefined,
+          bytesSent: typeof c.bytes_sent === 'number' && c.bytes_sent >= 0 ? c.bytes_sent : 0,
+          bytesReceived:
+            typeof c.bytes_received === 'number' && c.bytes_received >= 0 ? c.bytes_received : 0,
+          protocol,
+        };
+      });
+
+    if (endpoints.length > 0) update.networkEndpoints = endpoints;
+    if (update.ramGb !== undefined || update.cpuPct !== undefined || update.networkEndpoints) {
+      processes.push(update);
+    }
   }
 
   return { metrics, processes, foregroundApp };

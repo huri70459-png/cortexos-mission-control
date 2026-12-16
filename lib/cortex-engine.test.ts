@@ -39,6 +39,7 @@ import {
 } from './cortex-engine';
 import { serializePersistedState, useCortexStore } from '../stores/cortexStore';
 import { mapGatewaySnapshot } from './telemetry-bridge';
+import { mergeNetworkEndpoints } from './cortex-engine';
 import {
   recordCopilotUnavailable,
   recordHttpRequest,
@@ -612,4 +613,32 @@ test('context-aware goal switching auto-applies while enabled and pauses after m
 
   useCortexStore.getState().toggleContextAwareMode();
   assert.equal(useCortexStore.getState().contextAwareMode, true);
+});
+
+test('mapGatewaySnapshot parses per-process network connections and mergeNetworkEndpoints applies them', () => {
+  const snapshot = mapGatewaySnapshot({
+    processes: [
+      {
+        name: 'chrome.exe',
+        ram_mb: 1024,
+        connections: [
+          { ip: '142.250.183.14', port: 443, domain: 'google.com', bytes_sent: 1000, bytes_received: 2000, protocol: 'TCP' },
+          { ip: '10.0.0.5', port: 53, bytes_sent: 5, bytes_received: 9, protocol: 'UDP' },
+        ],
+      },
+    ],
+  });
+  assert.equal(snapshot.processes[0].networkEndpoints?.length, 2);
+  assert.equal(snapshot.processes[0].networkEndpoints?.[0].domain, 'google.com');
+  assert.equal(snapshot.processes[0].networkEndpoints?.[1].protocol, 'UDP');
+  assert.equal(snapshot.processes[0].networkEndpoints?.[1].domain, undefined);
+
+  const state = createInitialCortexState();
+  const merged = mergeNetworkEndpoints(state, snapshot.processes);
+  const chrome = merged.processes.find((p) => p.executable.toLowerCase() === 'chrome.exe')!;
+  assert.equal(chrome.networkEndpoints.length, 2);
+  assert.equal(chrome.networkEndpoints[0].bytesReceived, 2000);
+  const untouched = merged.processes.find((p) => p.id !== 'chrome')!;
+  assert.equal(untouched.networkEndpoints.length, 0);
+  assert.equal(mergeNetworkEndpoints(state, []).processes, state.processes);
 });

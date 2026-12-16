@@ -41,6 +41,16 @@ export interface ProcessChild {
   status: ChildNodeStatus;
 }
 
+export interface NetworkEndpoint {
+  id: string;
+  ip: string;
+  port: number;
+  domain?: string;
+  bytesSent: number;
+  bytesReceived: number;
+  protocol: 'TCP' | 'UDP';
+}
+
 export interface ProcessEntry {
   id: string;
   name: string;
@@ -53,6 +63,7 @@ export interface ProcessEntry {
   energyImpact: EnergyImpact;
   childrenCount: number;
   children: ProcessChild[];
+  networkEndpoints: NetworkEndpoint[];
   aiCause: string;
   impact: ImpactLevel;
   recommendation: string;

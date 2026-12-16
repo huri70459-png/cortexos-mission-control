@@ -25,6 +25,7 @@ import {
   createInitialCortexState,
   filterSnapshotsByMarker,
   ingestLiveTelemetry,
+  mergeNetworkEndpoints,
   normalizeSnapshotLabels,
   optimizeAllBottlenecks,
   optimizeProcessById,
@@ -337,8 +338,9 @@ export const useCortexStore = create<CortexStoreState>((set) => ({
         return { tickSeed: nextSeed, telemetrySource: 'simulated', cortex };
       }
       const live = ingestLiveTelemetry(state.cortex, metrics, processes);
+      const withNetwork = mergeNetworkEndpoints(live, processes);
       const { state: cortex } = autoExecuteSafeDecisions(
-        live,
+        withNetwork,
         state.autoExecuteSafeActions,
       );
       return {

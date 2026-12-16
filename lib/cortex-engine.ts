@@ -24,6 +24,7 @@ import type {
   TwinComparisonDelta,
   WhatChangedSummary,
 } from './cortex-types';
+import type { GatewayProcessUpdate } from './telemetry-bridge';
 
 let uidCounter = 0;
 
@@ -205,6 +206,7 @@ export function createInitialCortexState(): CortexState {
             status: 'running',
           },
         ],
+        networkEndpoints: [],
         aiCause: '22 tabs open · 7 sleeping tabs disabled · 12 extensions active',
         impact: 'High',
         recommendation: 'Suspend inactive tabs',
@@ -254,6 +256,7 @@ export function createInitialCortexState(): CortexState {
             status: 'running',
           },
         ],
+        networkEndpoints: [],
         aiCause: 'Extension Host climbing continuously (2.0 GB → 4.1 GB in 90 min)',
         impact: 'High',
         recommendation: 'Restart extension host & prune stale TS server',
@@ -294,6 +297,7 @@ export function createInitialCortexState(): CortexState {
             status: 'running',
           },
         ],
+        networkEndpoints: [],
         aiCause: 'Background WebView2 renderer idle with cached media buffers',
         impact: 'Moderate',
         recommendation: 'Close Teams background renderer',
@@ -334,6 +338,7 @@ export function createInitialCortexState(): CortexState {
             status: 'running',
           },
         ],
+        networkEndpoints: [],
         aiCause: 'Hardware acceleration and overlay hook active outside games',
         impact: 'Moderate',
         recommendation: 'Throttle background overlay renderer',
@@ -374,6 +379,7 @@ export function createInitialCortexState(): CortexState {
             status: 'running',
           },
         ],
+        networkEndpoints: [],
         aiCause: 'CPU & disk spikes indexing newly downloaded archive and node_modules folders',
         impact: 'Moderate',
         recommendation: 'Pause indexer & exclude build folders',
@@ -2605,6 +2611,24 @@ const FOCUS_SIGNALS = ['code', 'visual studio', 'intellij', 'webstorm', 'figma',
 const MEDIA_SIGNALS = ['netflix', 'vlc', 'spotify', 'movie', 'plex', 'mpv', 'itunes'];
 
 /** Maps a foreground app name to the ideal GoalMode. Returns null if unknown (leave current mode alone). */
+export function mergeNetworkEndpoints(
+  state: CortexState,
+  processUpdates: GatewayProcessUpdate[],
+): CortexState {
+  if (processUpdates.length === 0) return state;
+
+  const nextProcesses = state.processes.map((proc) => {
+    const match = processUpdates.find((u) => {
+      const keys = [u.executable, u.name].filter((v): v is string => Boolean(v));
+      return keys.some((key) => key.toLowerCase() === proc.executable.toLowerCase());
+    });
+    if (!match?.networkEndpoints) return proc;
+    return { ...proc, networkEndpoints: match.networkEndpoints };
+  });
+
+  return { ...state, processes: nextProcesses };
+}
+
 export function inferGoalMode(app: string | null | undefined): GoalMode | null {
   if (!app) return null;
   const a = app.toLowerCase();
