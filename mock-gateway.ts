@@ -1,0 +1,49 @@
+import { createServer } from 'node:http';
+
+const PORT = 4319;
+
+const server = createServer((req, res) => {
+  const url = new URL(req.url ?? '/', `http://localhost:${PORT}`);
+
+  if (url.pathname === '/api/metrics') {
+    const cpu = Math.floor(Math.random() * 30) + 35;
+    const ramUsed = Number((Math.random() * 4 + 18).toFixed(1));
+    const gpu = Math.floor(Math.random() * 25) + 10;
+    const netDown = Math.floor(Math.random() * 50) + 50;
+
+    res.writeHead(200, {
+      'Content-Type': 'application/json',
+      'Access-Control-Allow-Origin': '*',
+    });
+    res.end(
+      JSON.stringify({
+        cpu_usage_pct: cpu,
+        ram_total_gb: 32,
+        ram_used_gb: ramUsed,
+        gpu_usage_pct: gpu,
+        disk_total_gb: 1000,
+        disk_used_gb: 720,
+        net_down_mbps: netDown,
+        net_up_mbps: Math.floor(Math.random() * 20) + 10,
+        processes: [
+          {
+            name: 'chrome.exe',
+            ram_mb: Math.floor(Math.random() * 1500) + 1200,
+            cpu_pct: Number((Math.random() * 15).toFixed(1)),
+          },
+          { name: 'vscode.exe', ram_mb: 850, cpu_pct: 5.2 },
+          { name: 'discord.exe', ram_mb: 420, cpu_pct: 2.1 },
+        ],
+      }),
+    );
+    return;
+  }
+
+  res.writeHead(404, { 'Content-Type': 'text/plain' });
+  res.end('Not Found');
+});
+
+server.listen(PORT, () => {
+  console.log(`Mock Cortex Signal Desk listening on http://localhost:${PORT}`);
+  console.log(`Endpoint: http://localhost:${PORT}/api/metrics`);
+});

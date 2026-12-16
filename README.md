@@ -1,20 +1,102 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# CortexOS Mission Control
 
-# Run and deploy your AI Studio app
+A local-first desktop observability and optimization dashboard built with Next.js 15, React 19, Tailwind CSS v4, Zustand and Framer Motion. It provides real-time telemetry, process risk analysis, digital-twin DVR playback, automation rules and an AI Copilot.
 
-This contains everything you need to run your app locally.
+## Features
 
-View your app in AI Studio: https://ai.studio/apps/ee93c4eb-df44-4c81-8903-9a318cfccb99
+### Contextual AI Copilot
+- Click a process, incident or optimization plan item to pre-fill Copilot with a scoped diagnostic prompt.
+- `/api/copilot` uses Google GenAI with JSON schema enforcement and falls back to local analysis when `GEMINI_API_KEY` is not set.
+- Telemetry and degraded responses are instrumented and exposed as Prometheus metrics at `/api/metrics`.
 
-## Run Locally
+### Digital Twin & DVR Playback
+- Scrub through historical system states with the timeline DVR.
+- Telemetry charts shade anomaly windows that correlate spikes with incidents.
 
-**Prerequisites:**  Node.js
+### Local-First Telemetry Bridge
+- `app/api/telemetry` proxies requests to a local gateway (default `http://localhost:4319/api/metrics`, overridden by `LIBRARIAN_GATEWAY_URL`) with a 3-second timeout.
+- `lib/telemetry-bridge.ts` maps snake_case and camelCase payloads (CPU, RAM, GPU, disk, network and process usage) to the internal `SystemMetrics` type, with value clamping and MB-to-GB conversion for process RAM.
+- If the gateway is unreachable or returns invalid data, the app falls back to simulated telemetry.
 
+### Automation & Simulation
+- Rule Simulator tests an automation rule against a simulated 96% metric spike without mutating state.
+- Confidence-based auto-execution (opt-in in Startup & Rules) applies safe cleanup/startup actions at 95%+ confidence and logs them to Activity.
+- Undo/redo history tracks optimizations, cleanups and rule executions with toast notifications.
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+### UI & Accessibility
+- Framer Motion micro-interactions for optimized states and button feedback, disabled under `prefers-reduced-motion`.
+- Visible focus rings, 44px touch targets for coarse pointers and global shortcuts: `Cmd/Ctrl+K` opens Copilot, `Space` toggles DVR playback, `Esc` clears input or closes overlays.
+
+## Tech Stack
+
+- Next.js 15 (App Router), React 19
+- Tailwind CSS v4
+- Zustand with custom persistence and history
+- Recharts and React Flow
+- Framer Motion (`motion/react`)
+- Bun test runner, ESLint, TypeScript strict mode
+- `@google/genai` for Copilot
+
+## Getting Started
+
+### Prerequisites
+- Bun 1.2+ (Node.js 20+ also works for the app)
+- Optional: `GEMINI_API_KEY` for live Copilot diagnostics
+
+### Installation
+
+```bash
+git clone https://github.com/huri70459-png/cortexos-mission-control.git
+cd cortexos-mission-control
+bun install
+cp .env.example .env.local
+```
+
+`.env.local`:
+
+```env
+GEMINI_API_KEY="your_gemini_api_key_here"
+LIBRARIAN_GATEWAY_URL="http://localhost:4319"
+```
+
+### Running the App
+
+Simulated telemetry:
+
+```bash
+bun run dev
+```
+
+Open http://localhost:3000.
+
+With a local gateway:
+
+1. Start a gateway on port 4319 exposing `/api/metrics`, or run the included mock server:
+   ```bash
+   bun run mock-gateway.ts
+   ```
+2. Start the app with `bun run dev`.
+3. Watch the Live Pulse indicator and the Processes view; `chrome.exe`, `vscode.exe` and `discord.exe` values update every 2 seconds while the gateway is reachable. Requests to `/api/telemetry` return `200` with `source: "gateway"`. Stop the mock server to see the fallback to simulated telemetry.
+
+## Testing & Quality
+
+```bash
+bunx tsc --noEmit
+bun run lint
+bun test
+bun run build
+```
+
+Prometheus tooling (optional):
+
+```bash
+promtool check config monitoring/prometheus.yml
+promtool check rules monitoring/alerts.yml
+```
+
+## Architecture Highlights
+
+- `lib/cortex-engine.ts` contains pure state-transform functions tested in `lib/cortex-engine.test.ts`.
+- `stores/cortexStore.ts` is the single source of truth for telemetry, history, toasts, Copilot context and DVR state.
+- `hooks/useRealTelemetry.ts` polls `/api/telemetry` every 2 seconds and feeds real metrics to the store, falling back to the simulation tick when the gateway is unavailable.
+- `monitoring/` holds SLOs, Prometheus alerts, dashboards and runbooks for the Copilot API.
